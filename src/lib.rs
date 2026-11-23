@@ -2,9 +2,11 @@
 
 mod compiler;
 mod rhythm;
+mod time;
 
 pub use compiler::{
     CompileError, CompileErrorKind, CompiledRhythm, CompiledScene, CompiledScore, LogicalRect,
     NodeId, SceneId, UnitLength, compile_score,
 };
 pub use rhythm::Node;
+pub use time::{ActiveFrame, resolve_time};
