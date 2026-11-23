@@ -2,6 +2,8 @@
 
 mod compiler;
 mod layout;
+#[cfg(feature = "render")]
+mod render;
 mod rhythm;
 mod time;
 
@@ -10,5 +12,7 @@ pub use compiler::{
     SceneId, UnitLength, compile_score,
 };
 pub use layout::{CanvasRect, LayoutError, SceneLayout, Viewport, resolve_layout};
+#[cfg(feature = "render")]
+pub use render::{RenderError, render_video};
 pub use rhythm::Node;
 pub use time::{ActiveFrame, resolve_time};

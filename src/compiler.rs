@@ -68,6 +68,8 @@ pub struct CompiledScore {
     scenes: Vec<CompiledScene>,
     timings: Vec<SceneTiming>,
     duration_seconds: f64,
+    #[cfg(any(test, feature = "render"))]
+    exact_duration: BigRational,
 }
 
 impl CompiledScore {
@@ -86,12 +88,22 @@ impl CompiledScore {
     pub(crate) fn timing(&self, scene_index: usize) -> &SceneTiming {
         &self.timings[scene_index]
     }
+
+    #[cfg(any(test, feature = "render"))]
+    pub(crate) fn timings(&self) -> &[SceneTiming] {
+        &self.timings
+    }
+
+    #[cfg(any(test, feature = "render"))]
+    pub(crate) fn exact_duration(&self) -> &BigRational {
+        &self.exact_duration
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct SceneTiming {
-    start: BigRational,
-    unit: BigRational,
+    pub(crate) start: BigRational,
+    pub(crate) unit: BigRational,
 }
 
 impl SceneTiming {
@@ -285,6 +297,8 @@ pub fn compile_score(input: &str) -> Result<CompiledScore, CompileError> {
         scenes,
         duration_seconds: rounded_seconds(&timeline.elapsed),
         timings: timeline.timings,
+        #[cfg(any(test, feature = "render"))]
+        exact_duration: timeline.elapsed,
     })
 }
 
