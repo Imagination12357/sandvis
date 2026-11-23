@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::fmt::{self, Write};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use fframes::{
-    AudioMap, Duration, FFramesContext, Frame, RenderOptions, Svgr, Video, cpu::CpuRenderingBackend,
+    AudioMap, Duration, FFramesContext, FFramesLoggerVariant, Frame,
+    RenderOptions as BackendOptions, Svgr, Video, cpu::CpuRenderingBackend,
 };
+use tempfile::{Builder, TempPath};
 
 use crate::time::{frame_count, resolve_frame};
 use crate::{CompiledScore, LayoutError, SceneId, SceneLayout, Viewport, resolve_layout};
@@ -66,37 +67,83 @@ impl std::error::Error for RenderError {
     }
 }
 
+/// Controls final output replacement and backend status messages.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RenderOptions {
+    /// Allow replacement of an existing destination after encoding succeeds.
+    pub overwrite: bool,
+    /// Suppress backend status messages.
+    pub quiet: bool,
+}
+
 /// Renders a compiled score as a 1920×1080, 30 fps MP4 with no audio track.
 /// The score renders up to one hour. The last frame starts before the score ends.
-/// The destination is published only after encoding succeeds.
+/// An existing destination can be replaced after encoding succeeds.
 pub fn render_video(score: &CompiledScore, output: &Path) -> Result<(), RenderError> {
+    render_video_with_options(
+        score,
+        output,
+        RenderOptions {
+            overwrite: true,
+            quiet: false,
+        },
+    )
+}
+
+/// Renders a video with explicit output and status-message policies.
+pub fn render_video_with_options(
+    score: &CompiledScore,
+    output: &Path,
+    options: RenderOptions,
+) -> Result<(), RenderError> {
     if !output
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
     {
         return Err(RenderError::UnsupportedOutput);
     }
+    if !options.overwrite {
+        match fs::symlink_metadata(output) {
+            Ok(_) => return Err(RenderError::Io(io::ErrorKind::AlreadyExists.into())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(RenderError::Io(error)),
+        }
+    }
     let video = ScoreVideo::prepare(score)?;
     let directory = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let scratch = ScratchDirectory::create(directory).map_err(RenderError::Io)?;
-    let staging_file = scratch.0.join("video.mp4");
-    let mut options = RenderOptions {
+    let scratch = Builder::new()
+        .prefix(".sandvis-")
+        .tempdir_in(directory)
+        .map_err(RenderError::Io)?;
+    let scratch_path = scratch.path().to_path_buf();
+    let staging_file = scratch_path.join("video.mp4");
+    let mut backend = BackendOptions {
         load_system_fonts: true,
-        tmp_files_directory: Some(&scratch.0),
+        tmp_files_directory: Some(&scratch_path),
         ..Default::default()
     };
-    options.video_encoder_options.preferred_encoder = Some("libx264");
+    backend.video_encoder_options.preferred_encoder = Some("libx264");
+    if options.quiet {
+        backend.logger = FFramesLoggerVariant::Silent;
+    }
     fframes::render(
         &staging_file,
         &video,
         CpuRenderingBackend::default(),
-        &options,
+        &backend,
     )
     .map_err(|error| RenderError::Encoding(error.to_string()))?;
-    fs::rename(staging_file, output).map_err(RenderError::Io)
+    if options.overwrite {
+        fs::rename(staging_file, output).map_err(RenderError::Io)
+    } else {
+        TempPath::try_from_path(staging_file)
+            .map_err(RenderError::Io)?
+            .persist_noclobber(output)
+            .map_err(|error| RenderError::Io(error.error))
+    }
 }
 
 struct ScoreVideo<'a> {
@@ -193,28 +240,5 @@ impl Video for ScoreVideo<'_> {
 
     fn render_frame<'a>(&'a self, frame: Frame, _: &FFramesContext<'a, '_>) -> Svgr<'a> {
         self.draw_frame(frame.global_index, frame.fps).into()
-    }
-}
-
-struct ScratchDirectory(PathBuf);
-
-impl ScratchDirectory {
-    fn create(parent: &Path) -> io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        loop {
-            let suffix = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = parent.join(format!(".sandvis-{}-{suffix}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
-
-impl Drop for ScratchDirectory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
