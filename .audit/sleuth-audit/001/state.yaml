@@ -1,0 +1,52 @@
+run: 1
+status: complete
+baseline:
+  git_head: bc96a942933d4e198adcf4d562a86228c63fa1a0
+  working_tree: clean
+scope:
+  include: [src, tests, Cargo.toml, Cargo.lock, SPEC.md, README.md, AGENTS.md, .gitignore, LICENSE-APACHE, LICENSE-MIT]
+  exclude: [target, .audit, .git, third-party dependency source]
+coverage:
+  - unit: "Score Compiler (src/compiler.rs, tests/score_compiler.rs)"
+    status: reviewed
+    note: "Reviewed deserialization, setting inheritance, unit validation, scene ordering, ID ranges, geometry coverage, and resource guards. Maximum-size memory stress was not run because it requires a large allocation. Peak memory at the documented limits was not measured."
+  - unit: "Rhythm DSL (src/rhythm.rs)"
+    status: reviewed
+    note: "Traced top-level delimiters, UTF-8 byte offsets, explicit and expanded groups, and depth and node budgets. No defect found in these paths."
+  - unit: "Time Resolver (src/time.rs, tests/time_resolver.rs)"
+    status: reviewed
+    note: "Reviewed scene and repeat lookup, half-open membership, stateless calls, and geometry joins by ID. The existing fractional boundary test obtains its timestamp from the same compiled values as the resolver."
+  - unit: "Layout Resolver (src/layout.rs, tests/layout_resolver.rs)"
+    status: reviewed
+    note: "Traced both axes, overflow checks, preserved Scene/Node IDs, and viewport rejection. Rasterization is outside this baseline."
+  - unit: "Package, public API, CLI, and documentation"
+    status: reviewed
+    note: "Checked the locked package targets, public exports, shared description, license identifiers and bundled license files, and the implementation phase described by SPEC.md. Cargo metadata and all 19 existing tests completed offline. The CLI is a scaffold and the renderer is absent, so end-to-end video checks were unavailable. Remote metadata was outside the local audit."
+findings:
+  - id: SA-001-001
+    title: "Frame sampling can activate the previous unit, repeat, or scene at a beat boundary"
+    location: "src/time.rs:20-36, src/time.rs:56-65, src/compiler.rs:206-219, src/compiler.rs:278-285"
+    confidence: confirmed
+    severity: important
+    condition: "A score has 0.1-second units (BPM 150, unit 1/16) and a caller samples frame index 9 or 18 at 30 fps."
+    impact: "The sampled frame can highlight the previous unit or repeat, or show the previous scene. The error can recur at multiple boundaries. Accumulated duration error can also affect frame-count calculations."
+    evidence: >-
+      SPEC.md:1013-1031 expects the following segment on its boundary. A standalone Rust probe compiled with rustc against the baseline library called resolve_time with index / 30.0. For a length-three, twice-repeated first scene, frame 9 selected (scene 0, repeat 0, unit 2) instead of (0, 1, 0), and frame 18 selected (0, 1, 2) instead of (1, 0, 0). The computed boundaries were 0.30000000000000004 and 0.60000000000000009 seconds. In a length-four score, frame 9 selected unit 2 instead of unit 3. Ten one-unit scenes totaled 0.99999999999999989 seconds. Compiler rounding and frame-timestamp rounding take different paths. Tests using compiler-derived boundaries pass. The renderer does not exist on this baseline, so the probe exercised the public resolver, with a future renderer's ordinary frame sampling as the condition.
+  - id: SA-001-002
+    title: "Score and Scene JSON arrays bypass the object schema"
+    location: "src/compiler.rs:146-165, src/compiler.rs:190-197, src/compiler.rs:230-238"
+    confidence: confirmed
+    severity: minor
+    condition: "A caller passes a positional array at the top level or for a measures element, with field values in struct order."
+    impact: "The compiler succeeds on input outside the object schema, so callers cannot rely on successful compilation to enforce the documented input format."
+    evidence: >-
+      SPEC.md:135-169 shows a score JSON object and requires Scene elements to be objects. A standalone Rust probe compiled with rustc called compile_score for ["demo",[{"rhythm":"1","bpm":120,"unit":"1/8"}]] and {"measures":[["1",120,"1/8",1]]}. Both returned Ok with one scene. The two derived structs permit sequence input, and neither entry point checks the JSON container shape before deserialization.
+  - id: SA-001-003
+    title: "Suspected duplicate activation for vertically extended rectangles"
+    location: "src/compiler.rs:370-395, src/time.rs:38-42"
+    confidence: disproven
+    severity: null
+    condition: "A terminal rectangle spans more than one row and the queried unit falls within it."
+    impact: "The suspected duplicate ID does not occur."
+    evidence: "The compiler emits each GridRect once, with its full layer_span, and the resolver visits each stored rectangle once. The passing repeats_reuse_scene_and_node_ids_after_a_unit_becomes_inactive test counts the extended ID exactly once."
+retired_findings: {}
