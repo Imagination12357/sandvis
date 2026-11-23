@@ -898,7 +898,7 @@ Compiler가 생성하는 직사각형은 픽셀 좌표를 사용하지 않는다
 개념적으로 다음 정보를 가진다.
 
 ```rust
-struct LogicalRect {
+struct GridRect {
     id: NodeId,
 
     start_unit: usize,

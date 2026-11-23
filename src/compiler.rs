@@ -23,7 +23,7 @@ pub struct UnitLength {
 
 /// A rectangle in scene-local unit and layer coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LogicalRect {
+pub struct GridRect {
     pub id: NodeId,
     pub start_unit: usize,
     pub length_units: usize,
@@ -35,7 +35,7 @@ pub struct LogicalRect {
 pub struct CompiledRhythm {
     pub tree: Node,
     pub layers: usize,
-    pub rects: Vec<LogicalRect>,
+    pub rects: Vec<GridRect>,
 }
 
 #[derive(Debug)]
@@ -50,9 +50,9 @@ pub struct CompiledScene {
     pub iteration_seconds: f64,
     /// Duration including all repetitions.
     pub duration_seconds: f64,
-    pub root: LogicalRect,
+    pub root: GridRect,
     pub rhythms: Vec<CompiledRhythm>,
-    pub leaves: Vec<LogicalRect>,
+    pub leaves: Vec<GridRect>,
 }
 
 /// A validated score. Scene definitions appear once, in input order.
@@ -285,7 +285,7 @@ fn compile_scene(
         ));
     }
 
-    let root = LogicalRect {
+    let root = GridRect {
         id: 0,
         start_unit: 0,
         length_units,
@@ -318,7 +318,7 @@ fn compile_scene(
         });
     }
     let leaves = (0..length_units)
-        .map(|start_unit| LogicalRect {
+        .map(|start_unit| GridRect {
             id: start_unit + 1,
             start_unit,
             length_units: 1,
@@ -373,12 +373,12 @@ fn emit_row(
     layer: usize,
     leaf_layer: usize,
     next_id: &mut NodeId,
-    rects: &mut Vec<LogicalRect>,
+    rects: &mut Vec<GridRect>,
 ) {
     for node in nodes {
         let children = node.split_children();
         let length_units = node.length_units();
-        rects.push(LogicalRect {
+        rects.push(GridRect {
             id: *next_id,
             start_unit,
             length_units,

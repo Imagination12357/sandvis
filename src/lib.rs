@@ -6,9 +6,9 @@ mod rhythm;
 mod time;
 
 pub use compiler::{
-    CompileError, CompileErrorKind, CompiledRhythm, CompiledScene, CompiledScore, LogicalRect,
-    NodeId, SceneId, UnitLength, compile_score,
+    CompileError, CompileErrorKind, CompiledRhythm, CompiledScene, CompiledScore, GridRect, NodeId,
+    SceneId, UnitLength, compile_score,
 };
-pub use layout::{LayoutError, PixelRect, SceneLayout, Viewport, resolve_layout};
+pub use layout::{CanvasRect, LayoutError, SceneLayout, Viewport, resolve_layout};
 pub use rhythm::Node;
 pub use time::{ActiveFrame, resolve_time};

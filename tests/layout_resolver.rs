@@ -1,12 +1,12 @@
 use sandvis::{
-    LayoutError, NodeId, PixelRect, SceneLayout, Viewport, compile_score, resolve_layout,
+    CanvasRect, LayoutError, NodeId, SceneLayout, Viewport, compile_score, resolve_layout,
 };
 
 fn input(rhythm: &str) -> String {
     format!(r#"{{"measures":[{{"rhythm":"{rhythm}","bpm":120,"unit":"1/8"}}]}}"#)
 }
 
-fn rect(layout: &SceneLayout, id: NodeId) -> &PixelRect {
+fn rect(layout: &SceneLayout, id: NodeId) -> &CanvasRect {
     layout.rects.iter().find(|rect| rect.id == id).unwrap()
 }
 

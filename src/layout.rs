@@ -15,7 +15,7 @@ pub struct Viewport {
 
 /// A node's unrounded pixel bounds and the unit count to display inside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PixelRect {
+pub struct CanvasRect {
     pub id: NodeId,
     pub left: f64,
     pub top: f64,
@@ -28,7 +28,7 @@ pub struct PixelRect {
 #[derive(Debug, PartialEq)]
 pub struct SceneLayout {
     pub scene_id: SceneId,
-    pub rects: Vec<PixelRect>,
+    pub rects: Vec<CanvasRect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub fn resolve_layout(
     for node in nodes {
         let right_unit = extent(node.start_unit, node.length_units, scene.length_units)?;
         let bottom_row = extent(node.layer, node.layer_span, rows)?;
-        rects.push(PixelRect {
+        rects.push(CanvasRect {
             id: node.id,
             left: x(node.start_unit),
             top: y(node.layer),
