@@ -1,0 +1,6 @@
+[package]
+name = "sandvis"
+version = "0.1.0"
+edition = "2024"
+description = "SandVis stacks layers of musical meter like a sandwich and renders them as a silent video."
+license = "MIT OR Apache-2.0"
