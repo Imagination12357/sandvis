@@ -1,4 +1,4 @@
-use sandvis::{Node, compile_score};
+use sandvis::{CompileErrorKind, Node, compile_score};
 
 fn score(rhythm: &str) -> String {
     format!(r#"{{"measures":[{{"rhythm":"{rhythm}","bpm":120,"unit":"1/8"}}]}}"#)
@@ -142,8 +142,7 @@ fn resolves_inherited_settings_and_duration_per_scene_definition() {
 #[test]
 fn rejects_invalid_dsl_and_reports_rhythm_location() {
     for bad in [
-        "", "()", "(1 ())", "0", "(-1 3)", "(1.5 2)", "(1;2)", "(1);", ";(1)", "1;;1", "(1", "1)",
-        "1 1",
+        "", "()", "(1 ())", "0", "(-1 3)", "(1.5 2)", "(1;2)", "(1);", ";(1)", "1;;1", "1 1",
     ] {
         let error = compile_score(&score(bad)).unwrap_err();
         assert_eq!(error.scene_index, Some(0), "{bad}");
@@ -155,6 +154,25 @@ fn rejects_invalid_dsl_and_reports_rhythm_location() {
     let error = compile_score(&score("(2 3);(2 2)")).unwrap_err();
     assert_eq!(error.rhythm_index, Some(1));
     assert!(error.to_string().contains("expected 5 units, found 4"));
+}
+
+#[test]
+fn rejects_unmatched_parentheses_at_the_correct_offset() {
+    for (input, rhythm_index, byte_offset) in [
+        ("(1", 0, 2),
+        ("((1) 1", 0, 6),
+        ("1)", 0, 1),
+        ("1;((1) 1))", 1, 9),
+    ] {
+        let error = compile_score(&score(input)).unwrap_err();
+        assert!(
+            matches!(error.kind, CompileErrorKind::RhythmSyntax(_)),
+            "{input}"
+        );
+        assert_eq!(error.scene_index, Some(0), "{input}");
+        assert_eq!(error.rhythm_index, Some(rhythm_index), "{input}");
+        assert_eq!(error.byte_offset, Some(byte_offset), "{input}");
+    }
 }
 
 #[test]
