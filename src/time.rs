@@ -15,7 +15,7 @@ pub struct ActiveFrame {
 
 /// Resolves a finite timestamp in `[0, score.duration_seconds())`.
 ///
-/// Boundaries are evaluated in score time using the compiled `f64` durations.
+/// Exact score boundaries are rounded once to the public `f64` time scale.
 /// When several boundaries round to the same timestamp, the latest index wins.
 pub fn resolve_time(score: &CompiledScore, seconds: f64) -> Option<ActiveFrame> {
     let duration = score.duration_seconds();
@@ -27,13 +27,13 @@ pub fn resolve_time(score: &CompiledScore, seconds: f64) -> Option<ActiveFrame> 
     let scene_index = scenes.partition_point(|scene| scene.start_seconds <= seconds) - 1;
     let scene = &scenes[scene_index];
 
-    let repeat_index = latest_boundary(scene.repeat, seconds, |index| {
-        scene.start_seconds + index as f64 * scene.iteration_seconds
-    });
-    let repeat_offset = repeat_index as f64 * scene.iteration_seconds;
-    let unit_index = latest_boundary(scene.length_units as u64, seconds, |index| {
-        scene.start_seconds + (repeat_offset + index as f64 * scene.unit_seconds)
-    }) as usize;
+    let timing = score.timing(scene_index);
+    let units_per_repeat = scene.length_units as u128;
+    let total_units = units_per_repeat * u128::from(scene.repeat);
+    let elapsed_units =
+        latest_boundary(total_units, seconds, |index| timing.boundary_seconds(index));
+    let repeat_index = (elapsed_units / units_per_repeat) as u64;
+    let unit_index = (elapsed_units % units_per_repeat) as usize;
 
     let mut active_node_ids = vec![scene.root.id, scene.leaves[unit_index].id];
     for rect in scene.rhythms.iter().flat_map(|rhythm| &rhythm.rects) {
@@ -53,7 +53,7 @@ pub fn resolve_time(score: &CompiledScore, seconds: f64) -> Option<ActiveFrame> 
 
 // Index zero is already active. Search the remaining monotonic boundaries
 // without materializing any repeated occurrences.
-fn latest_boundary(count: u64, seconds: f64, boundary: impl Fn(u64) -> f64) -> u64 {
+fn latest_boundary(count: u128, seconds: f64, boundary: impl Fn(u128) -> f64) -> u128 {
     let mut active = 0;
     let mut upper = count;
     while upper - active > 1 {

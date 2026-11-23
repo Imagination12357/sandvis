@@ -202,6 +202,15 @@ fn rejects_invalid_input_settings_and_excessive_resources() {
 }
 
 #[test]
+fn requires_json_objects_for_the_score_and_each_scene() {
+    let score_array = r#"["demo",[{"rhythm":"1","bpm":120,"unit":"1/8"}]]"#;
+    assert_eq!(compile_score(score_array).unwrap_err().scene_index, None);
+
+    let scene_array = r#"{"measures":[{"rhythm":"1","bpm":120,"unit":"1/8"},["1",120,"1/8",1]]}"#;
+    assert_eq!(compile_score(scene_array).unwrap_err().scene_index, Some(1));
+}
+
+#[test]
 fn every_intermediate_row_covers_the_unit_axis_exactly_once() {
     let mut trees = vec!["1".to_owned(), "2".to_owned()];
     for _ in 0..3 {

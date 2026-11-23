@@ -99,6 +99,66 @@ fn fractional_boundaries_are_compared_in_score_time() {
 }
 
 #[test]
+fn independently_sampled_video_frames_select_the_next_segment() {
+    let score = compile_score(
+        r#"{"measures":[
+        {"rhythm":"(1 1 1)","bpm":1.50e2,"unit":"1/16","repeat":2},
+        {"rhythm":"(1 1 1 1)"}
+    ]}"#,
+    )
+    .unwrap();
+    let position = |seconds| {
+        let frame = resolve_time(&score, seconds).unwrap();
+        (frame.scene_id, frame.repeat_index, frame.unit_index)
+    };
+    for (frame, before, after) in [
+        (3, (0, 0, 0), (0, 0, 1)),
+        (9, (0, 0, 2), (0, 1, 0)),
+        (18, (0, 1, 2), (1, 0, 0)),
+        (27, (1, 0, 2), (1, 0, 3)),
+    ] {
+        let seconds = f64::from(frame) / 30.0;
+        assert_eq!(position(seconds.next_down()), before);
+        assert_eq!(position(seconds), after);
+        assert_eq!(position(seconds.next_up()), after);
+    }
+}
+
+#[test]
+fn inherits_decimal_bpm_without_rounding_it_before_time_calculation() {
+    let score = compile_score(
+        r#"{"measures":[
+        {"rhythm":"1","bpm":22.00e-1,"unit":"1/5","repeat":5},
+        {"rhythm":"1","repeat":6}
+    ]}"#,
+    )
+    .unwrap();
+    assert_eq!(score.scenes()[1].bpm, 2.2);
+    assert_eq!(score.duration_seconds(), 240.0);
+}
+
+#[test]
+fn scene_origins_and_the_score_end_do_not_accumulate_rounding_error() {
+    let measures = std::iter::repeat_n(r#"{"rhythm":"1","bpm":150,"unit":"1/16"}"#, 10)
+        .collect::<Vec<_>>()
+        .join(",");
+    let score = compile_score(&format!(r#"{{"measures":[{measures}]}}"#)).unwrap();
+    for index in 0..10 {
+        let seconds = f64::from(index) / 10.0;
+        assert_eq!(
+            resolve_time(&score, seconds).unwrap().scene_id,
+            index as usize
+        );
+    }
+    assert_eq!(score.duration_seconds(), 1.0);
+    assert!(resolve_time(&score, 1.0).is_none());
+    assert_eq!(
+        resolve_time(&score, 1.0_f64.next_down()).unwrap().scene_id,
+        9
+    );
+}
+
+#[test]
 fn queries_are_independent_and_out_of_range_has_no_active_frame() {
     let score = compile_score(INPUT).unwrap();
     let end = score.duration_seconds();

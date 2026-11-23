@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::ToPrimitive;
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
@@ -10,6 +13,9 @@ use crate::rhythm::{Node, parse_rhythms};
 const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SCORE_NODES: usize = 1_000_000;
 const MAX_REPEAT: u64 = 1 << 53;
+const MAX_BPM_DIGITS: usize = 512;
+const MAX_TIME_BITS: u64 = 16_384;
+const MAX_TIMELINE_BITS: u64 = 128 * 1024 * 1024;
 
 pub type SceneId = usize;
 pub type NodeId = usize;
@@ -60,6 +66,7 @@ pub struct CompiledScene {
 pub struct CompiledScore {
     title: Option<String>,
     scenes: Vec<CompiledScene>,
+    timings: Vec<SceneTiming>,
     duration_seconds: f64,
 }
 
@@ -74,6 +81,53 @@ impl CompiledScore {
 
     pub fn duration_seconds(&self) -> f64 {
         self.duration_seconds
+    }
+
+    pub(crate) fn timing(&self, scene_index: usize) -> &SceneTiming {
+        &self.timings[scene_index]
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct SceneTiming {
+    start: BigRational,
+    unit: BigRational,
+}
+
+impl SceneTiming {
+    pub(crate) fn boundary_seconds(&self, unit_index: u128) -> f64 {
+        rounded_seconds(&(&self.start + &self.unit * BigInt::from(unit_index)))
+    }
+}
+
+// The denominator can grow as tempos change. Bound both the cost of one
+// exact timestamp and the combined size of timestamps saved across the score.
+#[derive(Default)]
+struct Timeline {
+    bpm: Option<(f64, BigRational)>,
+    elapsed: BigRational,
+    timings: Vec<SceneTiming>,
+    stored_bits: u64,
+}
+
+impl Timeline {
+    fn append(&mut self, unit: BigRational, end: BigRational) -> Result<(), CompileError> {
+        self.stored_bits += self.elapsed.numer().bits()
+            + self.elapsed.denom().bits()
+            + unit.numer().bits()
+            + unit.denom().bits();
+        if end.numer().bits().max(end.denom().bits()) > MAX_TIME_BITS
+            || self.stored_bits > MAX_TIMELINE_BITS
+        {
+            return Err(CompileError::new(CompileErrorKind::Limit(
+                "exact score timeline exceeds its precision or storage limit",
+            )));
+        }
+        self.timings.push(SceneTiming {
+            start: std::mem::replace(&mut self.elapsed, end),
+            unit,
+        });
+        Ok(())
     }
 }
 
@@ -153,10 +207,10 @@ struct ScoreInput<'a> {
 }
 
 #[derive(Deserialize)]
-struct SceneInput {
+struct SceneInput<'a> {
     rhythm: String,
-    #[serde(default, deserialize_with = "present")]
-    bpm: Option<f64>,
+    #[serde(borrow, default, deserialize_with = "present")]
+    bpm: Option<&'a RawValue>,
     #[serde(default, deserialize_with = "present")]
     unit: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -176,7 +230,10 @@ where
 ///
 /// Returns a structured error if any scene is invalid. Inputs are limited to
 /// 16 MiB of JSON, 1,000,000 expanded rhythm nodes, 128 nodes along a rhythm
-/// path, and at most 2^53 repeats per scene. Durations are expressed in seconds.
+/// path, and at most 2^53 repeats per scene. BPM has a 512 significant digit
+/// limit. Exact timeline numerators and denominators are limited to 16,384
+/// bits each, and their stored payload is limited to 16 MiB per score.
+/// Durations are expressed in seconds.
 ///
 /// ```
 /// let input = r#"{"measures":[{"rhythm":"(1 (1 1));((1 1) 1)","bpm":120,"unit":"1/8"}]}"#;
@@ -193,6 +250,10 @@ pub fn compile_score(input: &str) -> Result<CompiledScore, CompileError> {
             "JSON input exceeds 16 MiB",
         )));
     }
+    // Derived serde structs also accept positional arrays. The score schema is object-only.
+    if input.trim_start().starts_with('[') {
+        return Err(CompileError::invalid("score must be a JSON object"));
+    }
     let raw: ScoreInput<'_> = serde_json::from_str(input)
         .map_err(|error| CompileError::new(CompileErrorKind::Json(error)))?;
     if raw.measures.is_empty() {
@@ -203,27 +264,27 @@ pub fn compile_score(input: &str) -> Result<CompiledScore, CompileError> {
 
     let mut scenes = Vec::new();
     let mut remaining_nodes = MAX_SCORE_NODES;
-    let mut duration_seconds = 0.0;
+    let mut timeline = Timeline::default();
     for (index, raw_scene) in raw.measures.iter().enumerate() {
         let scene = compile_scene(
             raw_scene,
             index,
             scenes.last(),
-            duration_seconds,
+            &mut timeline,
             &mut remaining_nodes,
         )
         .map_err(|mut error| {
             error.scene_index = Some(index);
             error
         })?;
-        duration_seconds += scene.duration_seconds;
         scenes.push(scene);
     }
 
     Ok(CompiledScore {
         title: raw.title,
         scenes,
-        duration_seconds,
+        duration_seconds: rounded_seconds(&timeline.elapsed),
+        timings: timeline.timings,
     })
 }
 
@@ -231,18 +292,22 @@ fn compile_scene(
     raw: &RawValue,
     id: SceneId,
     previous: Option<&CompiledScene>,
-    start_seconds: f64,
+    timeline: &mut Timeline,
     remaining_nodes: &mut usize,
 ) -> Result<CompiledScene, CompileError> {
-    let input: SceneInput = serde_json::from_str(raw.get())
-        .map_err(|error| CompileError::new(CompileErrorKind::Json(error)))?;
-    let bpm = input
-        .bpm
-        .or_else(|| previous.map(|scene| scene.bpm))
-        .ok_or_else(|| CompileError::invalid("the first scene requires bpm"))?;
-    if !bpm.is_finite() || bpm <= 0.0 {
-        return Err(CompileError::invalid("bpm must be positive and finite"));
+    if raw.get().starts_with('[') {
+        return Err(CompileError::invalid("scene must be a JSON object"));
     }
+    let input: SceneInput<'_> = serde_json::from_str(raw.get())
+        .map_err(|error| CompileError::new(CompileErrorKind::Json(error)))?;
+    if let Some(value) = input.bpm {
+        timeline.bpm = Some(parse_bpm(value.get())?);
+    }
+    let (bpm, exact_bpm) = timeline
+        .bpm
+        .as_ref()
+        .ok_or_else(|| CompileError::invalid("the first scene requires bpm"))?;
+    let bpm = *bpm;
     let unit = match input.unit {
         Some(text) => parse_unit(&text).ok_or_else(|| {
             CompileError::invalid("unit must be a positive fraction such as '1/8'")
@@ -275,15 +340,24 @@ fn compile_scene(
         }
     }
 
-    let unit_seconds = (240.0 * (unit.numerator as f64 / unit.denominator as f64)) / bpm;
-    let iteration_seconds = unit_seconds * length_units as f64;
-    let duration_seconds = iteration_seconds * repeat as f64;
-    let end_seconds = start_seconds + duration_seconds;
+    let exact_unit = BigRational::new(
+        BigInt::from(240) * unit.numerator,
+        BigInt::from(unit.denominator),
+    ) / exact_bpm;
+    let exact_iteration = &exact_unit * BigInt::from(length_units);
+    let exact_duration = &exact_iteration * BigInt::from(repeat);
+    let exact_end = &timeline.elapsed + &exact_duration;
+    let start_seconds = rounded_seconds(&timeline.elapsed);
+    let unit_seconds = rounded_seconds(&exact_unit);
+    let iteration_seconds = rounded_seconds(&exact_iteration);
+    let duration_seconds = rounded_seconds(&exact_duration);
+    let end_seconds = rounded_seconds(&exact_end);
     if !end_seconds.is_finite() || unit_seconds <= 0.0 || end_seconds <= start_seconds {
         return Err(CompileError::invalid(
             "scene duration cannot be represented on the score timeline",
         ));
     }
+    timeline.append(exact_unit, exact_end)?;
 
     let root = GridRect {
         id: 0,
@@ -341,6 +415,48 @@ fn compile_scene(
         rhythms,
         leaves,
     })
+}
+
+fn parse_bpm(text: &str) -> Result<(f64, BigRational), CompileError> {
+    let invalid = || CompileError::invalid("bpm must be a positive finite JSON number");
+    let bpm = text
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .ok_or_else(invalid)?;
+
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let exponent = exponent.parse::<i64>().map_err(|_| invalid())?;
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{integer}{fraction}");
+    let significant = digits.trim_matches('0');
+    if significant.len() > MAX_BPM_DIGITS {
+        return Err(CompileError::new(CompileErrorKind::Limit(
+            "bpm exceeds 512 significant digits",
+        )));
+    }
+    let trailing_zeros = digits.len() - digits.trim_end_matches('0').len();
+    let scale = exponent
+        .checked_add(trailing_zeros as i64 - fraction.len() as i64)
+        .ok_or_else(invalid)?;
+    let numerator = BigInt::parse_bytes(significant.as_bytes(), 10).ok_or_else(invalid)?;
+    // The finite, positive f64 check and significant-digit limit bound the decimal scale.
+    if scale.unsigned_abs() > 1024 {
+        return Err(CompileError::new(CompileErrorKind::Limit(
+            "bpm decimal scale exceeds 1024",
+        )));
+    }
+    let power = BigInt::from(10).pow(scale.unsigned_abs() as u32);
+    let exact = if scale >= 0 {
+        BigRational::from_integer(numerator * power)
+    } else {
+        BigRational::new(numerator, power)
+    };
+    Ok((bpm, exact))
+}
+
+fn rounded_seconds(seconds: &BigRational) -> f64 {
+    seconds.to_f64().unwrap_or(f64::INFINITY)
 }
 
 fn parse_unit(text: &str) -> Option<UnitLength> {
