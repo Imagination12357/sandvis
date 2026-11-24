@@ -20,6 +20,7 @@ fn help_and_version_describe_the_render_command() {
     assert!(help.contains("--overwrite"));
     assert!(help.contains("--no-progress-bar"));
     assert!(help.contains("--no-title"));
+    assert!(help.contains("--no-tile-labels"));
     assert!(help.contains("--config"));
     assert!(help.contains("--resolution"));
     assert!(help.contains("--fps"));

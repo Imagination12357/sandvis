@@ -182,10 +182,12 @@ impl Default for IslandOptions {
     }
 }
 
-/// Colors for active and inactive tiles and their labels in the sandwich.
+/// Appearance options for the sandwich tiles and their labels.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SandwichOptions {
+    /// Draw the length in units on each tile with room for a label.
+    pub show_tile_labels: bool,
     pub active_fill: RgbColor,
     pub inactive_fill: RgbColor,
     pub active_text: RgbColor,
@@ -195,6 +197,7 @@ pub struct SandwichOptions {
 impl Default for SandwichOptions {
     fn default() -> Self {
         Self {
+            show_tile_labels: true,
             active_fill: ACTIVE_FILL,
             inactive_fill: INACTIVE_FILL,
             active_text: BACKGROUND,
@@ -425,7 +428,7 @@ fn draw_sandwich(
     layout: &SceneLayout,
     active_node_ids: &[NodeId],
     cache_key: Option<u64>,
-    colors: SandwichOptions,
+    options: SandwichOptions,
 ) -> Svgr<'static> {
     let tiles: Svgr<'static> = layout
         .rects
@@ -433,28 +436,29 @@ fn draw_sandwich(
         .map(|rect| {
             let is_active = active_node_ids.binary_search(&rect.id).is_ok();
             let (fill, text_color) = if is_active {
-                (colors.active_fill, colors.active_text)
+                (options.active_fill, options.active_text)
             } else {
-                (colors.inactive_fill, colors.inactive_text)
+                (options.inactive_fill, options.inactive_text)
             };
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
             let stroke = (0.25 * width.min(height)).min(2.0);
-            let label = rect.label_units.to_string();
-            let font_size = 24.0_f64
-                .min(height * 0.55)
-                .min(width / (label.len() as f64 + 1.0));
-            let text = if font_size >= 10.0 {
-                let x = (rect.left + rect.right) / 2.0;
-                let baseline = (rect.top + rect.bottom) / 2.0 + font_size * 0.35;
-                let label = Svgr::from(label);
-                svgr!(
-                    <text x={x} y={baseline} font-size={font_size}
-                        text-anchor="middle" fill={text_color.svg()}>{label}</text>
-                )
-            } else {
-                Svgr::empty()
-            };
+            let mut text = Svgr::empty();
+            if options.show_tile_labels {
+                let label = rect.label_units.to_string();
+                let font_size = 24.0_f64
+                    .min(height * 0.55)
+                    .min(width / (label.len() as f64 + 1.0));
+                if font_size >= 10.0 {
+                    let x = (rect.left + rect.right) / 2.0;
+                    let baseline = (rect.top + rect.bottom) / 2.0 + font_size * 0.35;
+                    let label = Svgr::from(label);
+                    text = svgr!(
+                        <text x={x} y={baseline} font-size={font_size}
+                            text-anchor="middle" fill={text_color.svg()}>{label}</text>
+                    );
+                }
+            }
             svgr!(
                 <rect x={rect.left} y={rect.top} width={width} height={height}
                     fill={fill.svg()} stroke={BACKGROUND.svg()} stroke-width={stroke} />
@@ -606,6 +610,33 @@ mod tests {
         assert_ne!(key(0), key(18));
         assert!(key(30).is_some());
         assert_eq!(key(33), None);
+    }
+
+    #[test]
+    fn hiding_tile_labels_only_removes_text_pixels() {
+        let score =
+            crate::compile_score(r#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#)
+                .unwrap();
+        let visible = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        let hidden_options =
+            serde_json::from_str(r#"{"islands":{"sandwich":{"show_tile_labels":false}}}"#)
+                .expect("render config should accept show_tile_labels");
+        let hidden = TestVideo::prepare(&score, hidden_options).unwrap();
+
+        let mut fonts = usvgr::fontdb::Database::new();
+        fonts.load_system_fonts();
+        let visible = draw(&visible, 0, &mut SvgrCache::new(20), &fonts);
+        let hidden = draw(&hidden, 0, &mut SvgrCache::new(20), &fonts);
+        let tile_fill = hidden.pixel(80, 100).unwrap();
+        let changed = visible
+            .pixels()
+            .iter()
+            .zip(hidden.pixels())
+            .filter(|(visible, hidden)| visible != hidden)
+            .map(|(_, hidden)| *hidden)
+            .collect::<Vec<_>>();
+        assert!(!changed.is_empty());
+        assert!(changed.iter().all(|pixel| *pixel == tile_fill));
     }
 
     #[test]

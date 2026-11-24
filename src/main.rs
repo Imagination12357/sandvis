@@ -29,6 +29,9 @@ struct RenderCommand {
     /// Hide the score title in the video.
     #[arg(long)]
     no_title: bool,
+    /// Hide the numbers on sandwich tiles.
+    #[arg(long)]
+    no_tile_labels: bool,
     /// Hide the progress bar in the video.
     #[arg(long)]
     no_progress_bar: bool,
@@ -92,6 +95,9 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     options.quiet = true;
     if command.no_title {
         options.islands.show_title = false;
+    }
+    if command.no_tile_labels {
+        options.islands.sandwich.show_tile_labels = false;
     }
     if command.no_progress_bar {
         options.islands.show_progress_bar = false;

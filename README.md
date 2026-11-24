@@ -14,6 +14,8 @@ Use `-` in place of the input path to read JSON from standard input. Use `--over
 
 The score's optional `title` appears above the sandwich throughout the video. Use `--no-title` to hide it and reclaim the space.
 
+Use `--no-tile-labels` to hide the numbers on sandwich tiles.
+
 ### Render settings
 
 Use `--resolution` (`1280x720` or `1920x1080`) and `--fps` (`24`, `30`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. A separate JSON file can set the preset and colors. Explicit CLI options override the file, and omitted fields use the defaults.
@@ -29,6 +31,7 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
   "background": "#101722",
   "islands": {
     "sandwich": {
+      "show_tile_labels": true,
       "active_fill": "#f2c763",
       "inactive_fill": "#34445a",
       "active_text": "#101722",
@@ -39,6 +42,8 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
 ```
 
 Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.show_progress_bar` or `islands.show_title` to `false` to hide that island. The CLI flags `--no-progress-bar` and `--no-title` override those settings.
+
+Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
 
 ## Render from Rust
 
