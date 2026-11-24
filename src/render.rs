@@ -80,8 +80,23 @@ pub struct RenderOptions {
     pub overwrite: bool,
     /// Suppress backend status messages.
     pub quiet: bool,
-    /// Omit the video's progress bar.
-    pub hide_progress_bar: bool,
+    /// Appearance options for the islands drawn in each frame.
+    pub islands: IslandOptions,
+}
+
+/// Appearance options for the islands drawn in each frame.
+#[derive(Clone, Copy, Debug)]
+pub struct IslandOptions {
+    /// Draw the video's progress bar.
+    pub show_progress_bar: bool,
+}
+
+impl Default for IslandOptions {
+    fn default() -> Self {
+        Self {
+            show_progress_bar: true,
+        }
+    }
 }
 
 /// Renders a compiled score as a 1920×1080, 30 fps MP4 with no audio track.
@@ -117,7 +132,7 @@ pub fn render_video_with_options(
             Err(error) => return Err(RenderError::Io(error)),
         }
     }
-    let video = ScoreVideo::prepare(score, options.hide_progress_bar)?;
+    let video = ScoreVideo::prepare(score, options.islands)?;
     let directory = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -162,11 +177,11 @@ struct ScoreVideo<'a> {
     layouts: HashMap<SceneId, SceneLayout>,
     sandwich_cache_keys: HashMap<(SceneId, usize), u64>,
     frames: usize,
-    hide_progress_bar: bool,
+    islands: IslandOptions,
 }
 
 impl<'a> ScoreVideo<'a> {
-    fn prepare(score: &'a CompiledScore, hide_progress_bar: bool) -> Result<Self, RenderError> {
+    fn prepare(score: &'a CompiledScore, islands: IslandOptions) -> Result<Self, RenderError> {
         let frames = frame_count(score, FPS)
             .filter(|&frames| (1..=MAX_FRAMES).contains(&frames))
             .ok_or(RenderError::FrameLimit {
@@ -193,7 +208,7 @@ impl<'a> ScoreVideo<'a> {
             layouts,
             sandwich_cache_keys,
             frames,
-            hide_progress_bar,
+            islands,
         })
     }
 
@@ -210,7 +225,7 @@ impl<'a> ScoreVideo<'a> {
             let cache_key = self.sandwich_cache_key(active.scene_id, active.unit_index);
             active.active_node_ids.sort_unstable();
             sandwich = draw_sandwich(layout, &active.active_node_ids, cache_key);
-            if !self.hide_progress_bar {
+            if self.islands.show_progress_bar {
                 progress = draw_progress_bar(active.progress);
             }
         }
@@ -310,7 +325,7 @@ mod tests {
             r#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16","repeat":2},{"rhythm":"10"}]}"#,
         )
         .unwrap();
-        let video = ScoreVideo::prepare(&score, false).unwrap();
+        let video = ScoreVideo::prepare(&score, IslandOptions::default()).unwrap();
         let key = |index| {
             let frame = resolve_frame(&score, index, FPS).unwrap();
             video.sandwich_cache_key(frame.scene_id, frame.unit_index)
@@ -333,10 +348,16 @@ mod tests {
             r#"{"measures":[{"rhythm":"(1 (1 1));((1 1) 1)","bpm":150,"unit":"1/16","repeat":2},{"rhythm":"10"}]}"#,
         )
         .unwrap();
-        let visible = ScoreVideo::prepare(&score, false).unwrap();
-        let mut uncached = ScoreVideo::prepare(&score, false).unwrap();
+        let visible = ScoreVideo::prepare(&score, RenderOptions::default().islands).unwrap();
+        let mut uncached = ScoreVideo::prepare(&score, IslandOptions::default()).unwrap();
         uncached.sandwich_cache_keys.clear();
-        let hidden = ScoreVideo::prepare(&score, true).unwrap();
+        let hidden = ScoreVideo::prepare(
+            &score,
+            IslandOptions {
+                show_progress_bar: false,
+            },
+        )
+        .unwrap();
         let mut cached_pixels = SvgrCache::new(20);
         let mut reference_pixels = SvgrCache::new(20);
         let mut fonts = usvgr::fontdb::Database::new();

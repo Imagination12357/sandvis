@@ -13,6 +13,8 @@ pub use compiler::{
 };
 pub use layout::{CanvasRect, LayoutError, SceneLayout, Viewport, resolve_layout};
 #[cfg(feature = "render")]
-pub use render::{RenderError, RenderOptions, render_video, render_video_with_options};
+pub use render::{
+    IslandOptions, RenderError, RenderOptions, render_video, render_video_with_options,
+};
 pub use rhythm::Node;
 pub use time::{ActiveFrame, resolve_time};

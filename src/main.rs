@@ -53,7 +53,9 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     use std::fs::File;
     use std::io::{self, Write};
 
-    use sandvis::{RenderError, RenderOptions, compile_score, render_video_with_options};
+    use sandvis::{
+        IslandOptions, RenderError, RenderOptions, compile_score, render_video_with_options,
+    };
 
     let (source, json) = if command.input.as_os_str() == "-" {
         ("stdin".to_owned(), read_json(io::stdin().lock()))
@@ -69,7 +71,9 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     let options = RenderOptions {
         overwrite: command.overwrite,
         quiet: true,
-        hide_progress_bar: command.no_progress_bar,
+        islands: IslandOptions {
+            show_progress_bar: !command.no_progress_bar,
+        },
     };
     let output = command.output.display();
     render_video_with_options(&score, &command.output, options).map_err(|error| {
