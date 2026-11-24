@@ -10,7 +10,7 @@ Build with the `render` feature to turn a JSON score into a silent MP4.
 cargo run --features render -- render input.json -o output.mp4
 ```
 
-Use `-` in place of the input path to read JSON from standard input. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--no-progress-bar` to hide the progress bar in the video. The command prints the final path to standard output and errors to standard error.
+Use `-` in place of the input path to read JSON from standard input. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--no-progress-bar` to hide the progress bar and expand the sandwich vertically. The command prints the final path to standard output and errors to standard error.
 
 ### Render settings
 

@@ -293,6 +293,7 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
 
 struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
     score: &'a CompiledScore,
+    viewport: Viewport,
     layouts: HashMap<SceneId, SceneLayout>,
     sandwich_cache_keys: HashMap<(SceneId, usize), u64>,
     frames: usize,
@@ -301,12 +302,6 @@ struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
 }
 
 impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, WIDTH, HEIGHT, FPS> {
-    const VIEWPORT: Viewport = Viewport {
-        x: 64,
-        y: 64,
-        width: WIDTH - 128,
-        height: HEIGHT - 164,
-    };
     const MAX_CACHED_STATES: usize = STATIC_CACHE_BYTES / (WIDTH as usize * HEIGHT as usize * 4);
 
     fn prepare(score: &'a CompiledScore, options: RenderOptions) -> Result<Self, RenderError> {
@@ -316,13 +311,24 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .ok_or(RenderError::FrameLimit {
                 maximum: max_frames,
             })?;
+        let margin = 64;
+        let bottom_margin = if options.islands.show_progress_bar {
+            100
+        } else {
+            margin
+        };
+        let viewport = Viewport {
+            x: margin,
+            y: margin,
+            width: WIDTH - 2 * margin,
+            height: HEIGHT - margin - bottom_margin,
+        };
         let mut layouts = HashMap::with_capacity(score.scenes().len());
         for scene in score.scenes() {
-            let layout =
-                resolve_layout(scene, Self::VIEWPORT).map_err(|source| RenderError::Layout {
-                    scene_id: scene.id,
-                    source,
-                })?;
+            let layout = resolve_layout(scene, viewport).map_err(|source| RenderError::Layout {
+                scene_id: scene.id,
+                source,
+            })?;
             layouts.insert(scene.id, layout);
         }
         let sandwich_cache_keys = score
@@ -335,6 +341,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .collect();
         Ok(Self {
             score,
+            viewport,
             layouts,
             sandwich_cache_keys,
             frames,
@@ -362,7 +369,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 self.islands.sandwich,
             );
             if self.islands.show_progress_bar {
-                progress = draw_progress_bar(Self::VIEWPORT, active.progress);
+                progress = draw_progress_bar(self.viewport, active.progress);
             }
         }
         svgr!(
@@ -536,10 +543,11 @@ mod tests {
         let repeated = draw(&visible, 9, &mut cached_pixels);
         assert_eq!(cached_pixels.static_cache_len(), 1);
         assert_ne!(first.pixel(80, 1010), repeated.pixel(80, 1010));
-        let without_bar = draw(&hidden, 9, &mut cached_pixels);
-        assert_eq!(without_bar.pixel(80, 1010), without_bar.pixel(0, 0));
-        let progress_start = (1008 * WIDTH * 4) as usize;
-        assert!(without_bar.data()[..progress_start] == repeated.data()[..progress_start]);
+        let without_bar = draw(&hidden, 9, &mut SvgrCache::new(20));
+        assert_eq!(repeated.pixel(80, 1004), repeated.pixel(0, 0));
+        assert_ne!(without_bar.pixel(80, 1004), without_bar.pixel(0, 0));
+        assert_ne!(repeated.pixel(80, 1018), repeated.pixel(0, 0));
+        assert_eq!(without_bar.pixel(80, 1018), without_bar.pixel(0, 0));
 
         for index in [0, 3, 6, 9].into_iter().chain((18..48).step_by(3)) {
             let actual = draw(&visible, index, &mut cached_pixels);
