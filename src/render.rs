@@ -22,6 +22,10 @@ const MAX_DURATION_SECONDS: usize = 60 * 60;
 const BACKGROUND: RgbColor = RgbColor([0x10, 0x17, 0x22]);
 const ACTIVE_FILL: RgbColor = RgbColor([0xf2, 0xc7, 0x63]);
 const INACTIVE_FILL: RgbColor = RgbColor([0x34, 0x44, 0x5a]);
+const TITLE_COLOR: RgbColor = RgbColor([0xf5, 0xf6, 0xf7]);
+const TITLE_HEIGHT: u32 = 40;
+const TITLE_GAP: u32 = 16;
+const TITLE_CACHE_KEY: u64 = u64::MAX;
 // Keep enough text outlines per worker to reuse label positions and highlight colors.
 const TEXT_CACHE_CAPACITY: usize = 1024;
 // svgr 0.46.1 drops groups when its per-worker static cache rejects an insert.
@@ -161,6 +165,8 @@ impl RgbColor {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IslandOptions {
+    /// Draw the score title when it contains non-whitespace text.
+    pub show_title: bool,
     /// Draw the overall score progress bar.
     pub show_progress_bar: bool,
     pub sandwich: SandwichOptions,
@@ -169,6 +175,7 @@ pub struct IslandOptions {
 impl Default for IslandOptions {
     fn default() -> Self {
         Self {
+            show_title: true,
             show_progress_bar: true,
             sandwich: SandwichOptions::default(),
         }
@@ -294,6 +301,7 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
 struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
     score: &'a CompiledScore,
     viewport: Viewport,
+    title: Svgr<'static>,
     layouts: HashMap<SceneId, SceneLayout>,
     sandwich_cache_keys: HashMap<(SceneId, usize), u64>,
     frames: usize,
@@ -312,6 +320,15 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 maximum: max_frames,
             })?;
         let margin = 64;
+        let title = score
+            .title()
+            .map(str::trim)
+            .filter(|title| options.islands.show_title && !title.is_empty());
+        let top_margin = if title.is_some() {
+            margin + TITLE_HEIGHT + TITLE_GAP
+        } else {
+            margin
+        };
         let bottom_margin = if options.islands.show_progress_bar {
             100
         } else {
@@ -319,9 +336,9 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
         };
         let viewport = Viewport {
             x: margin,
-            y: margin,
+            y: top_margin,
             width: WIDTH - 2 * margin,
-            height: HEIGHT - margin - bottom_margin,
+            height: HEIGHT - top_margin - bottom_margin,
         };
         let mut layouts = HashMap::with_capacity(score.scenes().len());
         for scene in score.scenes() {
@@ -331,17 +348,22 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             })?;
             layouts.insert(scene.id, layout);
         }
+        // Reserve one entry for the title in each worker's shared static cache.
+        let sandwich_cache_capacity = Self::MAX_CACHED_STATES - usize::from(title.is_some());
         let sandwich_cache_keys = score
             .scenes()
             .iter()
             .flat_map(|scene| (0..scene.length_units).map(move |unit| (scene.id, unit)))
-            .take(Self::MAX_CACHED_STATES)
+            .take(sandwich_cache_capacity)
             .enumerate()
             .map(|(index, state)| (state, index as u64))
             .collect();
         Ok(Self {
             score,
             viewport,
+            title: title.map_or_else(Svgr::empty, |title| {
+                draw_title(title, margin, viewport.width)
+            }),
             layouts,
             sandwich_cache_keys,
             frames,
@@ -355,6 +377,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
     }
 
     fn draw_frame(&self, index: usize, fps: usize) -> Svgr<'static> {
+        let title = self.title.clone();
         let mut sandwich = Svgr::empty();
         let mut progress = Svgr::empty();
         if let Some(mut active) = resolve_frame(self.score, index, fps)
@@ -375,11 +398,27 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
         svgr!(
             <svg xmlns="http://www.w3.org/2000/svg" width={WIDTH} height={HEIGHT}>
                 <rect width={WIDTH} height={HEIGHT} fill={self.background.svg()} />
+                {title}
                 {sandwich}
                 {progress}
             </svg>
         )
     }
+}
+
+fn draw_title(title: &str, margin: u32, width: u32) -> Svgr<'static> {
+    let label = Svgr::from(title.split_whitespace().collect::<Vec<_>>().join(" "));
+    let center = width / 2;
+    let mut title = svgr!(
+        <g>
+            <svg x={margin} y={margin} width={width} height={TITLE_HEIGHT} overflow="hidden">
+                <text x={center} y="32" font-size="32" font-family="Arial, sans-serif"
+                    text-anchor="middle" fill={TITLE_COLOR.svg()}>{label}</text>
+            </svg>
+        </g>
+    );
+    title.svg_tree.nodes[0].as_mut().unwrap().static_hash = Some(TITLE_CACHE_KEY);
+    title
 }
 
 fn draw_sandwich(
@@ -464,11 +503,91 @@ impl<const WIDTH: u32, const HEIGHT: u32, const FPS: usize> Video
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fframes::usvgr;
+    use svgr::tiny_skia::{Pixmap, Transform};
+    use svgr::{Context, PixmapPool, SvgrCache};
 
     const WIDTH: u32 = 1920;
     const HEIGHT: u32 = 1080;
     const FPS: usize = 30;
     type TestVideo<'a> = ScoreVideo<'a, WIDTH, HEIGHT, FPS>;
+
+    fn draw(
+        video: &TestVideo<'_>,
+        index: usize,
+        cache: &mut SvgrCache,
+        fonts: &usvgr::fontdb::Database,
+    ) -> Pixmap {
+        let tree = video
+            .draw_frame(index, FPS)
+            .into_svg_tree(
+                &usvgr::Options::default(),
+                &mut usvgr::Cache::new_with_text_cache(10),
+                fonts,
+            )
+            .unwrap();
+        let mut pixmap = Pixmap::new(WIDTH, HEIGHT).unwrap();
+        let context = Context::new_from_pixmap_unsafe(&pixmap);
+        svgr::render(
+            &tree,
+            Transform::identity(),
+            &mut pixmap.as_mut(),
+            cache,
+            &PixmapPool::new(),
+            &context,
+        );
+        pixmap
+    }
+
+    #[test]
+    fn title_is_visible_and_cached_across_scenes() {
+        let score = crate::compile_score(
+            r#"{"title":"SandVis Demo","measures":[{"rhythm":"1","bpm":150,"unit":"1/16"},{"rhythm":"1"}]}"#,
+        )
+        .unwrap();
+        let video = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        assert!(
+            video.viewport.y > 64,
+            "the title should reserve space above the sandwich"
+        );
+
+        let mut fonts = usvgr::fontdb::Database::new();
+        fonts.load_system_fonts();
+        let mut cache = SvgrCache::new(20);
+        let first = draw(&video, 0, &mut cache, &fonts);
+        assert_eq!(cache.static_cache_len(), 2);
+        let last = draw(&video, video.frames - 1, &mut cache, &fonts);
+        assert_eq!(cache.static_cache_len(), 3);
+        let header_pixels = (video.viewport.y * WIDTH) as usize;
+        let header = &first.pixels()[..header_pixels];
+        assert!(
+            header
+                .iter()
+                .any(|pixel| *pixel != first.pixel(0, 0).unwrap())
+        );
+        assert_eq!(header, &last.pixels()[..header_pixels]);
+    }
+
+    #[test]
+    fn missing_blank_and_hidden_titles_leave_no_header_space() {
+        for (title, config) in [
+            ("", "{}"),
+            (r#""title":" \t\n ","#, "{}"),
+            (
+                r#""title":"SandVis Demo","#,
+                r#"{"islands":{"show_title":false}}"#,
+            ),
+        ] {
+            let score = crate::compile_score(&format!(
+                r#"{{{title}"measures":[{{"rhythm":"1","bpm":150,"unit":"1/16"}}]}}"#
+            ))
+            .unwrap();
+            let options = serde_json::from_str(config).unwrap();
+            let video = TestVideo::prepare(&score, options).unwrap();
+            assert_eq!(video.viewport.y, 64);
+            assert!(video.title.svg_tree.nodes.is_empty());
+        }
+    }
 
     #[test]
     fn sandwich_cache_keys_are_bounded_and_scene_local() {
@@ -491,10 +610,6 @@ mod tests {
 
     #[test]
     fn the_progress_bar_changes_independently_of_the_sandwich_cache() {
-        use fframes::usvgr;
-        use svgr::tiny_skia::{Pixmap, Transform};
-        use svgr::{Context, PixmapPool, SvgrCache};
-
         let score = crate::compile_score(
             r#"{"measures":[{"rhythm":"(1 (1 1));((1 1) 1)","bpm":150,"unit":"1/16","repeat":2},{"rhythm":"10"}]}"#,
         )
@@ -517,41 +632,19 @@ mod tests {
         let mut reference_pixels = SvgrCache::new(20);
         let mut fonts = usvgr::fontdb::Database::new();
         fonts.load_system_fonts();
-        let draw = |video: &TestVideo<'_>, index, cache: &mut SvgrCache| {
-            let tree = video
-                .draw_frame(index, FPS)
-                .into_svg_tree(
-                    &usvgr::Options::default(),
-                    &mut usvgr::Cache::new_with_text_cache(10),
-                    &fonts,
-                )
-                .unwrap();
-            let mut pixmap = Pixmap::new(WIDTH, HEIGHT).unwrap();
-            let context = Context::new_from_pixmap_unsafe(&pixmap);
-            svgr::render(
-                &tree,
-                Transform::identity(),
-                &mut pixmap.as_mut(),
-                cache,
-                &PixmapPool::new(),
-                &context,
-            );
-            pixmap
-        };
-
-        let first = draw(&visible, 0, &mut cached_pixels);
-        let repeated = draw(&visible, 9, &mut cached_pixels);
+        let first = draw(&visible, 0, &mut cached_pixels, &fonts);
+        let repeated = draw(&visible, 9, &mut cached_pixels, &fonts);
         assert_eq!(cached_pixels.static_cache_len(), 1);
         assert_ne!(first.pixel(80, 1010), repeated.pixel(80, 1010));
-        let without_bar = draw(&hidden, 9, &mut SvgrCache::new(20));
+        let without_bar = draw(&hidden, 9, &mut SvgrCache::new(20), &fonts);
         assert_eq!(repeated.pixel(80, 1004), repeated.pixel(0, 0));
         assert_ne!(without_bar.pixel(80, 1004), without_bar.pixel(0, 0));
         assert_ne!(repeated.pixel(80, 1018), repeated.pixel(0, 0));
         assert_eq!(without_bar.pixel(80, 1018), without_bar.pixel(0, 0));
 
         for index in [0, 3, 6, 9].into_iter().chain((18..48).step_by(3)) {
-            let actual = draw(&visible, index, &mut cached_pixels);
-            let expected = draw(&uncached, index, &mut reference_pixels);
+            let actual = draw(&visible, index, &mut cached_pixels, &fonts);
+            let expected = draw(&uncached, index, &mut reference_pixels, &fonts);
             assert!(
                 actual.data() == expected.data(),
                 "pixels differ at frame {index}"

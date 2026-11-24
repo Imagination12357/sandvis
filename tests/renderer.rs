@@ -40,6 +40,10 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
         RgbColor([0x34, 0x44, 0x5a])
     );
     assert!(options.islands.show_progress_bar);
+    assert!(options.islands.show_title);
+    let without_title: RenderOptions =
+        serde_json::from_str(r#"{"islands":{"show_title":false}}"#).unwrap();
+    assert!(!without_title.islands.show_title);
     assert!(serde_json::from_str::<RenderOptions>(r##"{"background":"#12한4"}"##).is_err());
     assert!(
         serde_json::from_str::<RenderOptions>(
