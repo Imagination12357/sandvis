@@ -2,7 +2,9 @@
 
 use std::{fs, path::Path, process::Command};
 
-use sandvis::{RenderError, compile_score, render_video};
+use sandvis::{
+    RenderError, RenderOptions, RenderResolution, RgbColor, compile_score, render_video,
+};
 
 const SHORT_SCORE: &str = r#"{"measures":[
     {"rhythm":"(1 (1 1));((1 1) 1)","bpm":150,"unit":"1/16","repeat":2},
@@ -14,6 +16,39 @@ const DEMO_SCORE: &str = r#"{"measures":[
     {"rhythm":"((2 3) (2 3));((3 2) (3 2))","bpm":150},
     {"rhythm":"(1 (1 1));((1 1) 1)","unit":"1/16"}
 ]}"#;
+
+#[test]
+fn render_config_preserves_defaults_and_checks_colors_and_keys() {
+    let options: RenderOptions = serde_json::from_str(
+        r##"{
+        "resolution": "1280x720",
+        "fps": 24,
+        "background": "#1234Ab",
+        "islands": {"sandwich": {"active_fill": "#ABCDEF"}}
+    }"##,
+    )
+    .unwrap();
+    assert_eq!(options.resolution, RenderResolution::Hd720);
+    assert_eq!(options.fps, 24);
+    assert_eq!(options.background, RgbColor([0x12, 0x34, 0xab]));
+    assert_eq!(
+        options.islands.sandwich.active_fill,
+        RgbColor([0xab, 0xcd, 0xef])
+    );
+    assert_eq!(
+        options.islands.sandwich.inactive_fill,
+        RgbColor([0x34, 0x44, 0x5a])
+    );
+    assert!(options.islands.show_progress_bar);
+    assert!(serde_json::from_str::<RenderOptions>(r##"{"background":"#12한4"}"##).is_err());
+    assert!(
+        serde_json::from_str::<RenderOptions>(
+            r##"{"islands":{"sandwich":{"active_fll":"#ffffff"}}}"##
+        )
+        .is_err()
+    );
+    assert!(serde_json::from_str::<RenderOptions>(r#"{"overwrite":true}"#).is_err());
+}
 
 #[test]
 fn renderer_checks_the_output_format_and_frame_limit() {

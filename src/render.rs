@@ -5,39 +5,33 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::str::FromStr;
 
+use fframes::usvgr::svgtree::{SvgAttributeValue, svgrtypes::Color};
 use fframes::{
     AudioMap, Duration, FFramesContext, FFramesLoggerVariant, Frame,
     RenderOptions as BackendOptions, Svgr, Video, cpu::CpuRenderingBackend, svgr,
 };
+use serde::Deserialize;
 use tempfile::{Builder, TempPath};
 
 use crate::time::{frame_count, resolve_frame};
 use crate::{CompiledScore, LayoutError, NodeId, SceneId, SceneLayout, Viewport, resolve_layout};
 
-const WIDTH: u32 = 1920;
-const HEIGHT: u32 = 1080;
-const FPS: usize = 30;
-const MAX_FRAMES: usize = FPS * 60 * 60;
-const VIEWPORT: Viewport = Viewport {
-    x: 64,
-    y: 64,
-    width: WIDTH - 128,
-    height: HEIGHT - 164,
-};
-const BACKGROUND: &str = "#101722";
-const ACTIVE_FILL: &str = "#f2c763";
-const INACTIVE_FILL: &str = "#34445a";
+const MAX_DURATION_SECONDS: usize = 60 * 60;
+const BACKGROUND: RgbColor = RgbColor([0x10, 0x17, 0x22]);
+const ACTIVE_FILL: RgbColor = RgbColor([0xf2, 0xc7, 0x63]);
+const INACTIVE_FILL: RgbColor = RgbColor([0x34, 0x44, 0x5a]);
 // Keep enough text outlines per worker to reuse label positions and highlight colors.
 const TEXT_CACHE_CAPACITY: usize = 1024;
 // svgr 0.46.1 drops groups when its per-worker static cache rejects an insert.
 // The CPU backend clips each cached RGBA pixmap to the frame dimensions.
 const STATIC_CACHE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_CACHED_STATES: usize = STATIC_CACHE_BYTES / (WIDTH as usize * HEIGHT as usize * 4);
 
 #[derive(Debug)]
 pub enum RenderError {
     UnsupportedOutput,
+    UnsupportedFrameRate(usize),
     FrameLimit {
         maximum: usize,
     },
@@ -53,8 +47,11 @@ impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedOutput => f.write_str("output path must end in .mp4"),
+            Self::UnsupportedFrameRate(fps) => {
+                write!(f, "unsupported frame rate {fps}; choose 24, 30, or 60 fps")
+            }
             Self::FrameLimit { maximum } => {
-                write!(f, "video exceeds {maximum} frames at {FPS} fps")
+                write!(f, "video exceeds {maximum} frames")
             }
             Self::Layout { scene_id, source } => write!(f, "layout for Scene {scene_id}: {source}"),
             Self::Io(source) => write!(f, "video output: {source}"),
@@ -74,27 +71,127 @@ impl std::error::Error for RenderError {
 }
 
 /// Controls video appearance, final output replacement, and backend status messages.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct RenderOptions {
     /// Allow replacement of an existing destination after encoding succeeds.
+    #[serde(skip)]
     pub overwrite: bool,
     /// Suppress backend status messages.
+    #[serde(skip)]
     pub quiet: bool,
+    /// Output dimensions.
+    pub resolution: RenderResolution,
+    /// Output frame rate. Supported values are 24, 30, and 60.
+    pub fps: usize,
+    /// Color of the video canvas behind the islands.
+    pub background: RgbColor,
     /// Appearance options for the islands drawn in each frame.
     pub islands: IslandOptions,
 }
 
-/// Appearance options for the islands drawn in each frame.
-#[derive(Clone, Copy, Debug)]
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            overwrite: false,
+            quiet: false,
+            resolution: RenderResolution::FullHd1080,
+            fps: 30,
+            background: BACKGROUND,
+            islands: IslandOptions::default(),
+        }
+    }
+}
+
+/// Preset output dimensions for video rendering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum RenderResolution {
+    Hd720,
+    FullHd1080,
+}
+
+impl FromStr for RenderResolution {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "1280x720" => Ok(Self::Hd720),
+            "1920x1080" => Ok(Self::FullHd1080),
+            _ => Err("resolution must be 1280x720 or 1920x1080"),
+        }
+    }
+}
+
+impl TryFrom<String> for RenderResolution {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+/// An opaque RGB color, written as `#RRGGBB` in JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct RgbColor(pub [u8; 3]);
+
+impl TryFrom<String> for RgbColor {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let hex = value
+            .strip_prefix('#')
+            .filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or("color must be #RRGGBB")?;
+        let color = u32::from_str_radix(hex, 16).map_err(|_| "color must be #RRGGBB")?;
+        let [_, red, green, blue] = color.to_be_bytes();
+        Ok(Self([red, green, blue]))
+    }
+}
+
+impl RgbColor {
+    fn svg(self) -> SvgAttributeValue<'static> {
+        let [red, green, blue] = self.0;
+        SvgAttributeValue::Color(Color::new_rgb(red, green, blue))
+    }
+}
+
+/// Controls the appearance of each island in the video.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct IslandOptions {
-    /// Draw the video's progress bar.
+    /// Draw the overall score progress bar.
     pub show_progress_bar: bool,
+    pub sandwich: SandwichOptions,
 }
 
 impl Default for IslandOptions {
     fn default() -> Self {
         Self {
             show_progress_bar: true,
+            sandwich: SandwichOptions::default(),
+        }
+    }
+}
+
+/// Colors for active and inactive tiles and their labels in the sandwich.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SandwichOptions {
+    pub active_fill: RgbColor,
+    pub inactive_fill: RgbColor,
+    pub active_text: RgbColor,
+    pub inactive_text: RgbColor,
+}
+
+impl Default for SandwichOptions {
+    fn default() -> Self {
+        Self {
+            active_fill: ACTIVE_FILL,
+            inactive_fill: INACTIVE_FILL,
+            active_text: BACKGROUND,
+            inactive_text: RgbColor([0xf5, 0xf6, 0xf7]),
         }
     }
 }
@@ -113,8 +210,30 @@ pub fn render_video(score: &CompiledScore, output: &Path) -> Result<(), RenderEr
     )
 }
 
-/// Renders a video with explicit output and status-message policies.
+/// Renders a video with the selected preset, palette, and output policies.
 pub fn render_video_with_options(
+    score: &CompiledScore,
+    output: &Path,
+    options: RenderOptions,
+) -> Result<(), RenderError> {
+    match (options.resolution, options.fps) {
+        (RenderResolution::Hd720, 24) => render_preset::<1280, 720, 24>(score, output, options),
+        (RenderResolution::Hd720, 30) => render_preset::<1280, 720, 30>(score, output, options),
+        (RenderResolution::Hd720, 60) => render_preset::<1280, 720, 60>(score, output, options),
+        (RenderResolution::FullHd1080, 24) => {
+            render_preset::<1920, 1080, 24>(score, output, options)
+        }
+        (RenderResolution::FullHd1080, 30) => {
+            render_preset::<1920, 1080, 30>(score, output, options)
+        }
+        (RenderResolution::FullHd1080, 60) => {
+            render_preset::<1920, 1080, 60>(score, output, options)
+        }
+        (_, fps) => Err(RenderError::UnsupportedFrameRate(fps)),
+    }
+}
+
+fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
     score: &CompiledScore,
     output: &Path,
     options: RenderOptions,
@@ -132,7 +251,7 @@ pub fn render_video_with_options(
             Err(error) => return Err(RenderError::Io(error)),
         }
     }
-    let video = ScoreVideo::prepare(score, options.islands)?;
+    let video = ScoreVideo::<WIDTH, HEIGHT, FPS>::prepare(score, options)?;
     let directory = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -172,34 +291,45 @@ pub fn render_video_with_options(
     }
 }
 
-struct ScoreVideo<'a> {
+struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
     score: &'a CompiledScore,
     layouts: HashMap<SceneId, SceneLayout>,
     sandwich_cache_keys: HashMap<(SceneId, usize), u64>,
     frames: usize,
+    background: RgbColor,
     islands: IslandOptions,
 }
 
-impl<'a> ScoreVideo<'a> {
-    fn prepare(score: &'a CompiledScore, islands: IslandOptions) -> Result<Self, RenderError> {
+impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, WIDTH, HEIGHT, FPS> {
+    const VIEWPORT: Viewport = Viewport {
+        x: 64,
+        y: 64,
+        width: WIDTH - 128,
+        height: HEIGHT - 164,
+    };
+    const MAX_CACHED_STATES: usize = STATIC_CACHE_BYTES / (WIDTH as usize * HEIGHT as usize * 4);
+
+    fn prepare(score: &'a CompiledScore, options: RenderOptions) -> Result<Self, RenderError> {
+        let max_frames = FPS * MAX_DURATION_SECONDS;
         let frames = frame_count(score, FPS)
-            .filter(|&frames| (1..=MAX_FRAMES).contains(&frames))
+            .filter(|&frames| (1..=max_frames).contains(&frames))
             .ok_or(RenderError::FrameLimit {
-                maximum: MAX_FRAMES,
+                maximum: max_frames,
             })?;
         let mut layouts = HashMap::with_capacity(score.scenes().len());
         for scene in score.scenes() {
-            let layout = resolve_layout(scene, VIEWPORT).map_err(|source| RenderError::Layout {
-                scene_id: scene.id,
-                source,
-            })?;
+            let layout =
+                resolve_layout(scene, Self::VIEWPORT).map_err(|source| RenderError::Layout {
+                    scene_id: scene.id,
+                    source,
+                })?;
             layouts.insert(scene.id, layout);
         }
         let sandwich_cache_keys = score
             .scenes()
             .iter()
             .flat_map(|scene| (0..scene.length_units).map(move |unit| (scene.id, unit)))
-            .take(MAX_CACHED_STATES)
+            .take(Self::MAX_CACHED_STATES)
             .enumerate()
             .map(|(index, state)| (state, index as u64))
             .collect();
@@ -208,7 +338,8 @@ impl<'a> ScoreVideo<'a> {
             layouts,
             sandwich_cache_keys,
             frames,
-            islands,
+            background: options.background,
+            islands: options.islands,
         })
     }
 
@@ -224,14 +355,19 @@ impl<'a> ScoreVideo<'a> {
         {
             let cache_key = self.sandwich_cache_key(active.scene_id, active.unit_index);
             active.active_node_ids.sort_unstable();
-            sandwich = draw_sandwich(layout, &active.active_node_ids, cache_key);
+            sandwich = draw_sandwich(
+                layout,
+                &active.active_node_ids,
+                cache_key,
+                self.islands.sandwich,
+            );
             if self.islands.show_progress_bar {
-                progress = draw_progress_bar(active.progress);
+                progress = draw_progress_bar(Self::VIEWPORT, active.progress);
             }
         }
         svgr!(
             <svg xmlns="http://www.w3.org/2000/svg" width={WIDTH} height={HEIGHT}>
-                <rect width={WIDTH} height={HEIGHT} fill={BACKGROUND} />
+                <rect width={WIDTH} height={HEIGHT} fill={self.background.svg()} />
                 {sandwich}
                 {progress}
             </svg>
@@ -243,6 +379,7 @@ fn draw_sandwich(
     layout: &SceneLayout,
     active_node_ids: &[NodeId],
     cache_key: Option<u64>,
+    colors: SandwichOptions,
 ) -> Svgr<'static> {
     let tiles: Svgr<'static> = layout
         .rects
@@ -250,9 +387,9 @@ fn draw_sandwich(
         .map(|rect| {
             let is_active = active_node_ids.binary_search(&rect.id).is_ok();
             let (fill, text_color) = if is_active {
-                (ACTIVE_FILL, BACKGROUND)
+                (colors.active_fill, colors.active_text)
             } else {
-                (INACTIVE_FILL, "#f5f6f7")
+                (colors.inactive_fill, colors.inactive_text)
             };
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
@@ -267,14 +404,14 @@ fn draw_sandwich(
                 let label = Svgr::from(label);
                 svgr!(
                     <text x={x} y={baseline} font-size={font_size}
-                        text-anchor="middle" fill={text_color}>{label}</text>
+                        text-anchor="middle" fill={text_color.svg()}>{label}</text>
                 )
             } else {
                 Svgr::empty()
             };
             svgr!(
                 <rect x={rect.left} y={rect.top} width={width} height={height}
-                    fill={fill} stroke={BACKGROUND} stroke-width={stroke} />
+                    fill={fill.svg()} stroke={BACKGROUND.svg()} stroke-width={stroke} />
                 {text}
             )
         })
@@ -284,20 +421,22 @@ fn draw_sandwich(
     sandwich
 }
 
-fn draw_progress_bar(progress: f64) -> Svgr<'static> {
-    let y = VIEWPORT.y + VIEWPORT.height + 28;
-    let width = VIEWPORT.width;
-    let x = VIEWPORT.x;
+fn draw_progress_bar(viewport: Viewport, progress: f64) -> Svgr<'static> {
+    let y = viewport.y + viewport.height + 28;
+    let width = viewport.width;
+    let x = viewport.x;
     let progress_width = f64::from(width) * progress;
     svgr!(
         <g>
-            <rect x={x} y={y} width={width} height="12" fill={INACTIVE_FILL} />
-            <rect x={x} y={y} width={progress_width} height="12" fill={ACTIVE_FILL} />
+            <rect x={x} y={y} width={width} height="12" fill={INACTIVE_FILL.svg()} />
+            <rect x={x} y={y} width={progress_width} height="12" fill={ACTIVE_FILL.svg()} />
         </g>
     )
 }
 
-impl Video for ScoreVideo<'_> {
+impl<const WIDTH: u32, const HEIGHT: u32, const FPS: usize> Video
+    for ScoreVideo<'_, WIDTH, HEIGHT, FPS>
+{
     const WIDTH: usize = WIDTH as usize;
     const HEIGHT: usize = HEIGHT as usize;
     const FPS: usize = FPS;
@@ -319,13 +458,18 @@ impl Video for ScoreVideo<'_> {
 mod tests {
     use super::*;
 
+    const WIDTH: u32 = 1920;
+    const HEIGHT: u32 = 1080;
+    const FPS: usize = 30;
+    type TestVideo<'a> = ScoreVideo<'a, WIDTH, HEIGHT, FPS>;
+
     #[test]
     fn sandwich_cache_keys_are_bounded_and_scene_local() {
         let score = crate::compile_score(
             r#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16","repeat":2},{"rhythm":"10"}]}"#,
         )
         .unwrap();
-        let video = ScoreVideo::prepare(&score, IslandOptions::default()).unwrap();
+        let video = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
         let key = |index| {
             let frame = resolve_frame(&score, index, FPS).unwrap();
             video.sandwich_cache_key(frame.scene_id, frame.unit_index)
@@ -348,13 +492,17 @@ mod tests {
             r#"{"measures":[{"rhythm":"(1 (1 1));((1 1) 1)","bpm":150,"unit":"1/16","repeat":2},{"rhythm":"10"}]}"#,
         )
         .unwrap();
-        let visible = ScoreVideo::prepare(&score, RenderOptions::default().islands).unwrap();
-        let mut uncached = ScoreVideo::prepare(&score, IslandOptions::default()).unwrap();
+        let visible = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        let mut uncached = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
         uncached.sandwich_cache_keys.clear();
-        let hidden = ScoreVideo::prepare(
+        let hidden = TestVideo::prepare(
             &score,
-            IslandOptions {
-                show_progress_bar: false,
+            RenderOptions {
+                islands: IslandOptions {
+                    show_progress_bar: false,
+                    ..IslandOptions::default()
+                },
+                ..RenderOptions::default()
             },
         )
         .unwrap();
@@ -362,7 +510,7 @@ mod tests {
         let mut reference_pixels = SvgrCache::new(20);
         let mut fonts = usvgr::fontdb::Database::new();
         fonts.load_system_fonts();
-        let draw = |video: &ScoreVideo<'_>, index, cache: &mut SvgrCache| {
+        let draw = |video: &TestVideo<'_>, index, cache: &mut SvgrCache| {
             let tree = video
                 .draw_frame(index, FPS)
                 .into_svg_tree(
@@ -402,6 +550,9 @@ mod tests {
             );
         }
         assert_eq!(reference_pixels.static_cache_len(), 0);
-        assert_eq!(cached_pixels.static_cache_len(), MAX_CACHED_STATES);
+        assert_eq!(
+            cached_pixels.static_cache_len(),
+            TestVideo::MAX_CACHED_STATES
+        );
     }
 }

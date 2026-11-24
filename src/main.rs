@@ -1,5 +1,6 @@
 use std::{path::PathBuf, process::ExitCode};
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser)]
@@ -28,6 +29,15 @@ struct RenderCommand {
     /// Hide the progress bar in the video.
     #[arg(long)]
     no_progress_bar: bool,
+    /// JSON file with render settings.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Output resolution (1280x720 or 1920x1080).
+    #[arg(long, value_parser = ["1280x720", "1920x1080"])]
+    resolution: Option<String>,
+    /// Output frame rate (24, 30, or 60).
+    #[arg(long, value_parser = PossibleValuesParser::new(["24", "30", "60"]).map(|fps| fps.parse::<usize>().unwrap()))]
+    fps: Option<usize>,
 }
 
 fn main() -> ExitCode {
@@ -53,9 +63,33 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     use std::fs::File;
     use std::io::{self, Write};
 
-    use sandvis::{
-        IslandOptions, RenderError, RenderOptions, compile_score, render_video_with_options,
+    use sandvis::{RenderError, RenderOptions, compile_score, render_video_with_options};
+
+    let mut options: RenderOptions = if let Some(path) = command.config {
+        let config = File::open(&path)
+            .and_then(read_json)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        if !config.trim_start().starts_with('{') {
+            return Err(format!(
+                "{}: render config must be a JSON object",
+                path.display()
+            ));
+        }
+        serde_json::from_str(&config).map_err(|error| format!("{}: {error}", path.display()))?
+    } else {
+        RenderOptions::default()
     };
+    if let Some(resolution) = command.resolution {
+        options.resolution = resolution.parse().map_err(str::to_owned)?;
+    }
+    if let Some(fps) = command.fps {
+        options.fps = fps;
+    }
+    options.overwrite = command.overwrite;
+    options.quiet = true;
+    if command.no_progress_bar {
+        options.islands.show_progress_bar = false;
+    }
 
     let (source, json) = if command.input.as_os_str() == "-" {
         ("stdin".to_owned(), read_json(io::stdin().lock()))
@@ -68,13 +102,6 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     let json = json.map_err(|error| format!("cannot read {source}: {error}"))?;
     let score = compile_score(&json).map_err(|error| format!("{source}: {error}"))?;
 
-    let options = RenderOptions {
-        overwrite: command.overwrite,
-        quiet: true,
-        islands: IslandOptions {
-            show_progress_bar: !command.no_progress_bar,
-        },
-    };
     let output = command.output.display();
     render_video_with_options(&score, &command.output, options).map_err(|error| {
         if !command.overwrite

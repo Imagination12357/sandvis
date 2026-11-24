@@ -12,9 +12,35 @@ cargo run --features render -- render input.json -o output.mp4
 
 Use `-` in place of the input path to read JSON from standard input. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--no-progress-bar` to hide the progress bar in the video. The command prints the final path to standard output and errors to standard error.
 
+### Render settings
+
+Use `--resolution` (`1280x720` or `1920x1080`) and `--fps` (`24`, `30`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. A separate JSON file can set the preset and colors. Explicit CLI options override the file, and omitted fields use the defaults.
+
+```sh
+sandvis render input.json -o output.mp4 --config render.json --fps 60
+```
+
+```json
+{
+  "resolution": "1280x720",
+  "fps": 30,
+  "background": "#101722",
+  "islands": {
+    "sandwich": {
+      "active_fill": "#f2c763",
+      "inactive_fill": "#34445a",
+      "active_text": "#101722",
+      "inactive_text": "#f5f6f7"
+    }
+  }
+}
+```
+
+Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.show_progress_bar` to `false` to hide the progress bar from the config file. The CLI's `--no-progress-bar` also hides it.
+
 ## Render from Rust
 
-Enable the `render` Cargo feature and compile the input before rendering it. The renderer writes a 1920×1080 MP4 at 30 fps, with a maximum duration of one hour.
+Enable the `render` Cargo feature and compile the input before rendering it. `render_video` uses the default preset. Use `render_video_with_options` to choose a preset and colors. The maximum duration is one hour.
 
 ```rust
 use std::path::Path;

@@ -19,6 +19,9 @@ fn help_and_version_describe_the_render_command() {
     assert!(help.contains("--output"));
     assert!(help.contains("--overwrite"));
     assert!(help.contains("--no-progress-bar"));
+    assert!(help.contains("--config"));
+    assert!(help.contains("--resolution"));
+    assert!(help.contains("--fps"));
 
     let version = sandvis().arg("--version").output().unwrap();
     assert!(version.status.success());
@@ -36,6 +39,15 @@ fn usage_errors_exit_two_and_report_on_stderr() {
         &["compile", "score.json"],
         &["render", "score.json", "-o", "out.mp4", "-y"],
         &["render", "score.json", "-o", "out.mp4", "--force"],
+        &["render", "score.json", "-o", "out.mp4", "--fps", "25"],
+        &[
+            "render",
+            "score.json",
+            "-o",
+            "out.mp4",
+            "--resolution",
+            "800x600",
+        ],
     ] {
         let result = sandvis().args(args).output().unwrap();
         assert_eq!(result.status.code(), Some(2), "{args:?}");
@@ -133,4 +145,101 @@ fn renders_a_json_file_to_a_new_output() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(&fs::read(output).unwrap()[4..8], b"ftyp");
+}
+
+#[cfg(feature = "render")]
+#[test]
+#[ignore = "requires ffmpeg and ffprobe"]
+fn renders_all_presets_with_config_colors_and_cli_overrides() {
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("score.json");
+    let config = directory.path().join("render.json");
+    fs::write(
+        &input,
+        r#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        &config,
+        r##"{"resolution":"1280x720","fps":24,"background":"#2020A0",
+        "islands":{"sandwich":{"active_fill":"#20A020"}}}"##,
+    )
+    .unwrap();
+
+    for (resolution, width, height) in [("1280x720", 1280, 720), ("1920x1080", 1920, 1080)] {
+        for (fps, frames) in [("24", "3"), ("30", "3"), ("60", "6")] {
+            let output = directory.path().join(format!("{resolution}-{fps}.mp4"));
+            let mut cli = sandvis();
+            cli.arg("render")
+                .arg(&input)
+                .arg("-o")
+                .arg(&output)
+                .arg("--config")
+                .arg(&config);
+            if resolution != "1280x720" {
+                cli.args(["--resolution", resolution]);
+            }
+            if fps != "24" {
+                cli.args(["--fps", fps]);
+            }
+            let result = cli.output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let probe = Command::new("ffprobe")
+                .args([
+                    "-v",
+                    "error",
+                    "-count_frames",
+                    "-show_streams",
+                    "-of",
+                    "json",
+                ])
+                .arg(&output)
+                .output()
+                .unwrap();
+            assert!(probe.status.success());
+            let metadata: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+            let streams = metadata["streams"].as_array().unwrap();
+            assert_eq!(streams.len(), 1);
+            assert_eq!(streams[0]["codec_type"], "video");
+            assert_eq!(streams[0]["width"], width);
+            assert_eq!(streams[0]["height"], height);
+            assert_eq!(streams[0]["avg_frame_rate"], format!("{fps}/1"));
+            assert_eq!(streams[0]["nb_read_frames"], frames);
+
+            if resolution == "1280x720" && fps == "24" {
+                for (crop, channel) in [("crop=2:2:2:2", 2), ("crop=2:2:100:100", 1)] {
+                    let pixels = Command::new("ffmpeg")
+                        .args(["-v", "error", "-i"])
+                        .arg(&output)
+                        .args([
+                            "-vf",
+                            crop,
+                            "-frames:v",
+                            "1",
+                            "-pix_fmt",
+                            "rgb24",
+                            "-f",
+                            "rawvideo",
+                            "-",
+                        ])
+                        .output()
+                        .unwrap();
+                    assert!(pixels.status.success() && pixels.stdout.len() == 12);
+                    assert!(pixels.stdout[channel] > 120);
+                    assert!(
+                        pixels.stdout[..3]
+                            .iter()
+                            .enumerate()
+                            .all(|(index, &value)| index == channel || value < 75)
+                    );
+                }
+            }
+        }
+    }
 }
