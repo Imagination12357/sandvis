@@ -28,6 +28,8 @@ const VIEWPORT: Viewport = Viewport {
 const BACKGROUND: &str = "#101722";
 const ACTIVE_FILL: &str = "#f2c763";
 const INACTIVE_FILL: &str = "#34445a";
+// Keep enough text outlines per worker to reuse label positions and highlight colors.
+const TEXT_CACHE_CAPACITY: usize = 1024;
 // svgr 0.46.1 drops groups when its per-worker static cache rejects an insert.
 // The CPU backend clips each cached RGBA pixmap to the frame dimensions.
 const STATIC_CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -138,7 +140,10 @@ pub fn render_video_with_options(
     fframes::render(
         &staging_file,
         &video,
-        CpuRenderingBackend::default(),
+        CpuRenderingBackend {
+            text_cache_capacity: TEXT_CACHE_CAPACITY,
+            ..Default::default()
+        },
         &backend,
     )
     .map_err(|error| RenderError::Encoding(error.to_string()))?;
