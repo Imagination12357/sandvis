@@ -25,6 +25,9 @@ struct RenderCommand {
     /// Replace the output file after rendering succeeds.
     #[arg(long)]
     overwrite: bool,
+    /// Hide the progress bar in the video.
+    #[arg(long)]
+    no_progress_bar: bool,
 }
 
 fn main() -> ExitCode {
@@ -66,6 +69,7 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     let options = RenderOptions {
         overwrite: command.overwrite,
         quiet: true,
+        hide_progress_bar: command.no_progress_bar,
     };
     let output = command.output.display();
     render_video_with_options(&score, &command.output, options).map_err(|error| {

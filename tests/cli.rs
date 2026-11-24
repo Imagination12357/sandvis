@@ -18,6 +18,7 @@ fn help_and_version_describe_the_render_command() {
     let help = String::from_utf8_lossy(&command_help.stdout);
     assert!(help.contains("--output"));
     assert!(help.contains("--overwrite"));
+    assert!(help.contains("--no-progress-bar"));
 
     let version = sandvis().arg("--version").output().unwrap();
     assert!(version.status.success());
