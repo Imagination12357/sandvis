@@ -162,23 +162,39 @@ impl RgbColor {
 }
 
 /// Controls the appearance of each island in the video.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IslandOptions {
-    /// Draw the score title when it contains non-whitespace text.
-    pub show_title: bool,
-    /// Draw the overall score progress bar.
-    pub show_progress_bar: bool,
+    pub title: TitleOptions,
+    pub progress_bar: ProgressBarOptions,
     pub sandwich: SandwichOptions,
 }
 
-impl Default for IslandOptions {
+/// Options for the score title.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TitleOptions {
+    /// Draw the score title when it contains non-whitespace text.
+    pub show: bool,
+}
+
+impl Default for TitleOptions {
     fn default() -> Self {
-        Self {
-            show_title: true,
-            show_progress_bar: true,
-            sandwich: SandwichOptions::default(),
-        }
+        Self { show: true }
+    }
+}
+
+/// Options for the overall score progress bar.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProgressBarOptions {
+    /// Draw the overall score progress bar.
+    pub show: bool,
+}
+
+impl Default for ProgressBarOptions {
+    fn default() -> Self {
+        Self { show: true }
     }
 }
 
@@ -326,13 +342,13 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
         let title = score
             .title()
             .map(str::trim)
-            .filter(|title| options.islands.show_title && !title.is_empty());
+            .filter(|title| options.islands.title.show && !title.is_empty());
         let top_margin = if title.is_some() {
             margin + TITLE_HEIGHT + TITLE_GAP
         } else {
             margin
         };
-        let bottom_margin = if options.islands.show_progress_bar {
+        let bottom_margin = if options.islands.progress_bar.show {
             100
         } else {
             margin
@@ -394,7 +410,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 cache_key,
                 self.islands.sandwich,
             );
-            if self.islands.show_progress_bar {
+            if self.islands.progress_bar.show {
                 progress = draw_progress_bar(self.viewport, active.progress);
             }
         }
@@ -579,7 +595,7 @@ mod tests {
             (r#""title":" \t\n ","#, "{}"),
             (
                 r#""title":"SandVis Demo","#,
-                r#"{"islands":{"show_title":false}}"#,
+                r#"{"islands":{"title":{"show":false}}}"#,
             ),
         ] {
             let score = crate::compile_score(&format!(
@@ -652,7 +668,7 @@ mod tests {
             &score,
             RenderOptions {
                 islands: IslandOptions {
-                    show_progress_bar: false,
+                    progress_bar: ProgressBarOptions { show: false },
                     ..IslandOptions::default()
                 },
                 ..RenderOptions::default()

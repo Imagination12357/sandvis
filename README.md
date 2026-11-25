@@ -30,6 +30,8 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
   "fps": 30,
   "background": "#101722",
   "islands": {
+    "title": { "show": true },
+    "progress_bar": { "show": true },
     "sandwich": {
       "show_tile_labels": true,
       "active_fill": "#f2c763",
@@ -41,7 +43,7 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
 }
 ```
 
-Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.show_progress_bar` or `islands.show_title` to `false` to hide that island. The CLI flags `--no-progress-bar` and `--no-title` override those settings.
+Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.progress_bar.show` or `islands.title.show` to `false` to hide that island. The CLI flags `--no-progress-bar` and `--no-title` override those settings.
 
 Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
 

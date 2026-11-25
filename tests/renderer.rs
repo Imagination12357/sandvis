@@ -39,11 +39,8 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
         options.islands.sandwich.inactive_fill,
         RgbColor([0x34, 0x44, 0x5a])
     );
-    assert!(options.islands.show_progress_bar);
-    assert!(options.islands.show_title);
-    let without_title: RenderOptions =
-        serde_json::from_str(r#"{"islands":{"show_title":false}}"#).unwrap();
-    assert!(!without_title.islands.show_title);
+    assert!(options.islands.progress_bar.show);
+    assert!(options.islands.title.show);
     assert!(serde_json::from_str::<RenderOptions>(r##"{"background":"#12한4"}"##).is_err());
     assert!(
         serde_json::from_str::<RenderOptions>(
@@ -52,6 +49,33 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
         .is_err()
     );
     assert!(serde_json::from_str::<RenderOptions>(r#"{"overwrite":true}"#).is_err());
+}
+
+#[test]
+fn render_config_accepts_nested_island_visibility() {
+    for (json, title, progress_bar) in [
+        (r#"{"islands":{"title":{},"progress_bar":{}}}"#, true, true),
+        (
+            r#"{"islands":{"title":{"show":false},"progress_bar":{}}}"#,
+            false,
+            true,
+        ),
+        (
+            r#"{"islands":{"title":{},"progress_bar":{"show":false}}}"#,
+            true,
+            false,
+        ),
+    ] {
+        let options: RenderOptions = serde_json::from_str(json).unwrap();
+        assert_eq!(options.islands.title.show, title);
+        assert_eq!(options.islands.progress_bar.show, progress_bar);
+    }
+    for json in [
+        r#"{"islands":{"title":{"shown":true}}}"#,
+        r#"{"islands":{"progress_bar":{"shown":true}}}"#,
+    ] {
+        assert!(serde_json::from_str::<RenderOptions>(json).is_err());
+    }
 }
 
 #[test]

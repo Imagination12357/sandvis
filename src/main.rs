@@ -94,13 +94,13 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     options.overwrite = command.overwrite;
     options.quiet = true;
     if command.no_title {
-        options.islands.show_title = false;
+        options.islands.title.show = false;
     }
     if command.no_tile_labels {
         options.islands.sandwich.show_tile_labels = false;
     }
     if command.no_progress_bar {
-        options.islands.show_progress_bar = false;
+        options.islands.progress_bar.show = false;
     }
 
     let (source, json) = if command.input.as_os_str() == "-" {
