@@ -41,6 +41,27 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
     );
     assert!(options.islands.progress_bar.show);
     assert!(options.islands.title.show);
+    assert_eq!(
+        options.islands.title.text_color,
+        RgbColor([0xf5, 0xf6, 0xf7])
+    );
+    assert_eq!(
+        options.islands.progress_bar.fill_color,
+        RgbColor([0xf2, 0xc7, 0x63])
+    );
+    assert_eq!(
+        options.islands.progress_bar.track_color,
+        RgbColor([0x34, 0x44, 0x5a])
+    );
+
+    let custom: RenderOptions =
+        serde_json::from_str(r##"{"islands":{"progress_bar":{"fill_color":"#010203"}}}"##).unwrap();
+    assert!(custom.islands.progress_bar.show);
+    assert_eq!(custom.islands.progress_bar.fill_color, RgbColor([1, 2, 3]));
+    assert_eq!(
+        custom.islands.progress_bar.track_color,
+        options.islands.progress_bar.track_color
+    );
     assert!(serde_json::from_str::<RenderOptions>(r##"{"background":"#12한4"}"##).is_err());
     assert!(
         serde_json::from_str::<RenderOptions>(
@@ -73,6 +94,8 @@ fn render_config_accepts_nested_island_visibility() {
     for json in [
         r#"{"islands":{"title":{"shown":true}}}"#,
         r#"{"islands":{"progress_bar":{"shown":true}}}"#,
+        r##"{"islands":{"title":{"text_color":"#FFF"}}}"##,
+        r#"{"islands":{"progress_bar":{"track_color":"blue"}}}"#,
     ] {
         assert!(serde_json::from_str::<RenderOptions>(json).is_err());
     }

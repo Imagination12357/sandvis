@@ -30,8 +30,15 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
   "fps": 30,
   "background": "#101722",
   "islands": {
-    "title": { "show": true },
-    "progress_bar": { "show": true },
+    "title": {
+      "show": true,
+      "text_color": "#f5f6f7"
+    },
+    "progress_bar": {
+      "show": true,
+      "fill_color": "#f2c763",
+      "track_color": "#34445a"
+    },
     "sandwich": {
       "show_tile_labels": true,
       "active_fill": "#f2c763",

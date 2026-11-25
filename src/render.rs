@@ -176,11 +176,16 @@ pub struct IslandOptions {
 pub struct TitleOptions {
     /// Draw the score title when it contains non-whitespace text.
     pub show: bool,
+    /// Color of the title text.
+    pub text_color: RgbColor,
 }
 
 impl Default for TitleOptions {
     fn default() -> Self {
-        Self { show: true }
+        Self {
+            show: true,
+            text_color: TITLE_COLOR,
+        }
     }
 }
 
@@ -190,11 +195,19 @@ impl Default for TitleOptions {
 pub struct ProgressBarOptions {
     /// Draw the overall score progress bar.
     pub show: bool,
+    /// Color of the elapsed portion of the bar.
+    pub fill_color: RgbColor,
+    /// Color of the track behind the fill.
+    pub track_color: RgbColor,
 }
 
 impl Default for ProgressBarOptions {
     fn default() -> Self {
-        Self { show: true }
+        Self {
+            show: true,
+            fill_color: ACTIVE_FILL,
+            track_color: INACTIVE_FILL,
+        }
     }
 }
 
@@ -381,7 +394,12 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             score,
             viewport,
             title: title.map_or_else(Svgr::empty, |title| {
-                draw_title(title, margin, viewport.width)
+                draw_title(
+                    title,
+                    margin,
+                    viewport.width,
+                    options.islands.title.text_color,
+                )
             }),
             layouts,
             sandwich_cache_keys,
@@ -411,7 +429,8 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 self.islands.sandwich,
             );
             if self.islands.progress_bar.show {
-                progress = draw_progress_bar(self.viewport, active.progress);
+                progress =
+                    draw_progress_bar(self.viewport, active.progress, self.islands.progress_bar);
             }
         }
         svgr!(
@@ -425,14 +444,14 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
     }
 }
 
-fn draw_title(title: &str, margin: u32, width: u32) -> Svgr<'static> {
+fn draw_title(title: &str, margin: u32, width: u32, text_color: RgbColor) -> Svgr<'static> {
     let label = Svgr::from(title.split_whitespace().collect::<Vec<_>>().join(" "));
     let center = width / 2;
     let mut title = svgr!(
         <g>
             <svg x={margin} y={margin} width={width} height={TITLE_HEIGHT} overflow="hidden">
                 <text x={center} y="32" font-size="32" font-family="Arial, sans-serif"
-                    text-anchor="middle" fill={TITLE_COLOR.svg()}>{label}</text>
+                    text-anchor="middle" fill={text_color.svg()}>{label}</text>
             </svg>
         </g>
     );
@@ -487,15 +506,19 @@ fn draw_sandwich(
     sandwich
 }
 
-fn draw_progress_bar(viewport: Viewport, progress: f64) -> Svgr<'static> {
+fn draw_progress_bar(
+    viewport: Viewport,
+    progress: f64,
+    options: ProgressBarOptions,
+) -> Svgr<'static> {
     let y = viewport.y + viewport.height + 28;
     let width = viewport.width;
     let x = viewport.x;
     let progress_width = f64::from(width) * progress;
     svgr!(
         <g>
-            <rect x={x} y={y} width={width} height="12" fill={INACTIVE_FILL.svg()} />
-            <rect x={x} y={y} width={progress_width} height="12" fill={ACTIVE_FILL.svg()} />
+            <rect x={x} y={y} width={width} height="12" fill={options.track_color.svg()} />
+            <rect x={x} y={y} width={progress_width} height="12" fill={options.fill_color.svg()} />
         </g>
     )
 }
@@ -589,6 +612,33 @@ mod tests {
     }
 
     #[test]
+    fn renders_configured_title_and_progress_bar_colors() {
+        let score = crate::compile_score(
+            r#"{"title":"SandVis Demo","measures":[{"rhythm":"4","bpm":150,"unit":"1/16"}]}"#,
+        )
+        .unwrap();
+        let options = serde_json::from_str(
+            r##"{"islands":{"title":{"text_color":"#FF0000"},
+                "progress_bar":{"fill_color":"#00FF00","track_color":"#0000FF"}}}"##,
+        )
+        .unwrap();
+        let video = TestVideo::prepare(&score, options).unwrap();
+        let mut fonts = usvgr::fontdb::Database::new();
+        fonts.load_system_fonts();
+        let frame = draw(&video, video.frames / 2, &mut SvgrCache::new(20), &fonts);
+        let header_pixels = (video.viewport.y * WIDTH) as usize;
+        assert!(
+            frame.pixels()[..header_pixels]
+                .iter()
+                .any(|pixel| pixel.red() == 255 && pixel.green() == 0 && pixel.blue() == 0)
+        );
+        let fill = frame.pixel(80, 1014).unwrap();
+        let track = frame.pixel(1840, 1014).unwrap();
+        assert_eq!([fill.red(), fill.green(), fill.blue()], [0, 255, 0]);
+        assert_eq!([track.red(), track.green(), track.blue()], [0, 0, 255]);
+    }
+
+    #[test]
     fn missing_blank_and_hidden_titles_leave_no_header_space() {
         for (title, config) in [
             ("", "{}"),
@@ -668,7 +718,10 @@ mod tests {
             &score,
             RenderOptions {
                 islands: IslandOptions {
-                    progress_bar: ProgressBarOptions { show: false },
+                    progress_bar: ProgressBarOptions {
+                        show: false,
+                        ..ProgressBarOptions::default()
+                    },
                     ..IslandOptions::default()
                 },
                 ..RenderOptions::default()
