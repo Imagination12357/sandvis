@@ -10,7 +10,7 @@ Build with the `render` feature to turn a JSON score into a silent MP4.
 cargo run --features render -- render input.json -o output.mp4
 ```
 
-Use `-` in place of the input path to read JSON from standard input. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--no-progress-bar` to hide the progress bar and expand the sandwich vertically. The command prints the final path to standard output and errors to standard error.
+Use `-` in place of the input path to read JSON from standard input. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--show-progress-bar` to add a progress bar below the sandwich. The command prints the final path to standard output and errors to standard error.
 
 The score's optional `title` appears above the sandwich throughout the video. Use `--no-title` to hide it and reclaim the space.
 
@@ -35,7 +35,7 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
       "text_color": "#f5f6f7"
     },
     "progress_bar": {
-      "show": true,
+      "show": false,
       "fill_color": "#f2c763",
       "track_color": "#34445a"
     },
@@ -50,7 +50,7 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
 }
 ```
 
-Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.progress_bar.show` or `islands.title.show` to `false` to hide that island. The CLI flags `--no-progress-bar` and `--no-title` override those settings.
+Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.progress_bar.show` to `true` to display the progress bar or `islands.title.show` to `false` to hide the title. The CLI flags `--show-progress-bar` and `--no-title` override those settings.
 
 Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
 

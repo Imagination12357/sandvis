@@ -39,7 +39,7 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
         options.islands.sandwich.inactive_fill,
         RgbColor([0x34, 0x44, 0x5a])
     );
-    assert!(options.islands.progress_bar.show);
+    assert!(!options.islands.progress_bar.show);
     assert!(options.islands.title.show);
     assert_eq!(
         options.islands.title.text_color,
@@ -56,7 +56,7 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
 
     let custom: RenderOptions =
         serde_json::from_str(r##"{"islands":{"progress_bar":{"fill_color":"#010203"}}}"##).unwrap();
-    assert!(custom.islands.progress_bar.show);
+    assert!(!custom.islands.progress_bar.show);
     assert_eq!(custom.islands.progress_bar.fill_color, RgbColor([1, 2, 3]));
     assert_eq!(
         custom.islands.progress_bar.track_color,
@@ -75,9 +75,9 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
 #[test]
 fn render_config_accepts_nested_island_visibility() {
     for (json, title, progress_bar) in [
-        (r#"{"islands":{"title":{},"progress_bar":{}}}"#, true, true),
+        (r#"{"islands":{"title":{},"progress_bar":{}}}"#, true, false),
         (
-            r#"{"islands":{"title":{"show":false},"progress_bar":{}}}"#,
+            r#"{"islands":{"title":{"show":false},"progress_bar":{"show":true}}}"#,
             false,
             true,
         ),

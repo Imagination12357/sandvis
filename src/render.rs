@@ -208,7 +208,7 @@ pub struct ProgressBarOptions {
 impl Default for ProgressBarOptions {
     fn default() -> Self {
         Self {
-            show: true,
+            show: false,
             fill_color: ACTIVE_FILL,
             track_color: INACTIVE_FILL,
         }
@@ -684,7 +684,7 @@ mod tests {
         .unwrap();
         let options = serde_json::from_str(
             r##"{"islands":{"title":{"text_color":"#FF0000"},
-                "progress_bar":{"fill_color":"#00FF00","track_color":"#0000FF"}}}"##,
+                "progress_bar":{"show":true,"fill_color":"#00FF00","track_color":"#0000FF"}}}"##,
         )
         .unwrap();
         let video = TestVideo::prepare(&score, options).unwrap();
@@ -776,23 +776,12 @@ mod tests {
             r#"{"measures":[{"rhythm":"(1 (1 1));((1 1) 1)","bpm":150,"unit":"1/16","repeat":2},{"rhythm":"10"}]}"#,
         )
         .unwrap();
-        let visible = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
-        let mut uncached = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        let mut options = RenderOptions::default();
+        options.islands.progress_bar.show = true;
+        let visible = TestVideo::prepare(&score, options).unwrap();
+        let mut uncached = TestVideo::prepare(&score, options).unwrap();
         uncached.sandwich_cache_keys.clear();
-        let hidden = TestVideo::prepare(
-            &score,
-            RenderOptions {
-                islands: IslandOptions {
-                    progress_bar: ProgressBarOptions {
-                        show: false,
-                        ..ProgressBarOptions::default()
-                    },
-                    ..IslandOptions::default()
-                },
-                ..RenderOptions::default()
-            },
-        )
-        .unwrap();
+        let hidden = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
         let mut cached_pixels = SvgrCache::new(20);
         let mut reference_pixels = SvgrCache::new(20);
         let mut fonts = usvgr::fontdb::Database::new();

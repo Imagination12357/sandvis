@@ -32,9 +32,9 @@ struct RenderCommand {
     /// Hide the numbers on sandwich tiles.
     #[arg(long)]
     no_tile_labels: bool,
-    /// Hide the progress bar in the video.
+    /// Show the progress bar in the video.
     #[arg(long)]
-    no_progress_bar: bool,
+    show_progress_bar: bool,
     /// JSON file with render settings.
     #[arg(long)]
     config: Option<PathBuf>,
@@ -99,8 +99,8 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     if command.no_tile_labels {
         options.islands.sandwich.show_tile_labels = false;
     }
-    if command.no_progress_bar {
-        options.islands.progress_bar.show = false;
+    if command.show_progress_bar {
+        options.islands.progress_bar.show = true;
     }
 
     let (source, json) = if command.input.as_os_str() == "-" {
