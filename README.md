@@ -16,6 +16,8 @@ The score's optional `title` appears above the sandwich throughout the video. Us
 
 Use `--no-tile-labels` to hide the numbers on sandwich tiles.
 
+Use `--show-tempo` to show the current scene's quarter-note tempo and `--show-unit` to show its tile unit. Both appear below the sandwich. With both enabled, the row reads `♩ = 120 | Unit = 1/8`.
+
 ### Render settings
 
 Use `--resolution` (`1280x720` or `1920x1080`) and `--fps` (`24`, `30`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. A separate JSON file can set the preset and colors. Explicit CLI options override the file, and omitted fields use the defaults.
@@ -34,6 +36,10 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
       "show": true,
       "text_color": "#f5f6f7"
     },
+    "tempo_unit": {
+      "show_tempo": false,
+      "show_unit": false
+    },
     "progress_bar": {
       "show": false,
       "fill_color": "#f2c763",
@@ -51,6 +57,8 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
 ```
 
 Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.progress_bar.show` to `true` to display the progress bar or `islands.title.show` to `false` to hide the title. The CLI flags `--show-progress-bar` and `--no-title` override those settings.
+
+Set `islands.tempo_unit.show_tempo` and `islands.tempo_unit.show_unit` independently. Both default to `false`. The CLI flags `--show-tempo` and `--show-unit` enable their corresponding fields even if the config file sets them to `false`.
 
 Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
 

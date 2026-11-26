@@ -7,7 +7,13 @@ use std::io;
 use std::path::Path;
 use std::str::FromStr;
 
-use fframes::usvgr::svgtree::{SvgAttributeValue, svgrtypes::Color};
+use fframes::usvgr::{
+    self,
+    svgtree::{
+        SvgAttributeValue,
+        svgrtypes::{Color, Transform},
+    },
+};
 use fframes::{
     AudioMap, Duration, FFramesContext, FFramesLoggerVariant, Frame,
     RenderOptions as BackendOptions, Svgr, Video, cpu::CpuRenderingBackend, svgr,
@@ -16,7 +22,10 @@ use serde::Deserialize;
 use tempfile::{Builder, TempPath};
 
 use crate::time::{frame_count, resolve_frame};
-use crate::{CompiledScore, LayoutError, NodeId, SceneId, SceneLayout, Viewport, resolve_layout};
+use crate::{
+    CompiledScene, CompiledScore, LayoutError, NodeId, SceneId, SceneLayout, Viewport,
+    resolve_layout,
+};
 
 const MAX_DURATION_SECONDS: usize = 60 * 60;
 const BACKGROUND: RgbColor = RgbColor([0x10, 0x17, 0x22]);
@@ -29,6 +38,10 @@ const CANVAS_MARGIN: u32 = 64;
 const PROGRESS_BOTTOM_MARGIN: u32 = 60;
 const PROGRESS_HEIGHT: u32 = 12;
 const PROGRESS_GAP: u32 = 28;
+const TEMPO_UNIT_HEIGHT: u32 = 32;
+const TEMPO_UNIT_GAP: u32 = 16;
+const TEMPO_UNIT_FONT: &str = "Arial, sans-serif";
+const TEMPO_UNIT_FONT_SIZE: u32 = 22;
 const TITLE_CACHE_KEY: u64 = u64::MAX;
 // Keep enough text outlines per worker to reuse label positions and highlight colors.
 const TEXT_CACHE_CAPACITY: usize = 1024;
@@ -170,6 +183,7 @@ impl RgbColor {
 #[serde(default, deny_unknown_fields)]
 pub struct IslandOptions {
     pub title: TitleOptions,
+    pub tempo_unit: TempoUnitOptions,
     pub progress_bar: ProgressBarOptions,
     pub sandwich: SandwichOptions,
 }
@@ -191,6 +205,16 @@ impl Default for TitleOptions {
             text_color: TITLE_COLOR,
         }
     }
+}
+
+/// Options for the current scene's tempo and unit row.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TempoUnitOptions {
+    /// Show the tempo in quarter notes per minute.
+    pub show_tempo: bool,
+    /// Show the length of one tile unit as a fraction of a whole note.
+    pub show_unit: bool,
 }
 
 /// Options for the overall score progress bar.
@@ -337,11 +361,12 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
 struct IslandLayout {
     title: Option<Viewport>,
     sandwich: Viewport,
+    tempo_unit: Option<Viewport>,
     progress_bar: Option<Viewport>,
 }
 
 impl IslandLayout {
-    fn resolve(width: u32, height: u32, show_title: bool, show_progress_bar: bool) -> Self {
+    fn resolve(width: u32, height: u32, show_title: bool, options: IslandOptions) -> Self {
         let column = Viewport {
             x: CANVAS_MARGIN,
             y: CANVAS_MARGIN,
@@ -352,15 +377,23 @@ impl IslandLayout {
             height: TITLE_HEIGHT,
             ..column
         });
-        let progress_bar = show_progress_bar.then(|| Viewport {
+        let progress_bar = options.progress_bar.show.then(|| Viewport {
             y: height - PROGRESS_BOTTOM_MARGIN - PROGRESS_HEIGHT,
             height: PROGRESS_HEIGHT,
             ..column
         });
         let top = title.map_or(CANVAS_MARGIN, |rect| rect.y + rect.height + TITLE_GAP);
         let bottom = progress_bar.map_or(height - CANVAS_MARGIN, |rect| rect.y - PROGRESS_GAP);
+        let tempo_unit =
+            (options.tempo_unit.show_tempo || options.tempo_unit.show_unit).then(|| Viewport {
+                y: bottom - TEMPO_UNIT_HEIGHT,
+                height: TEMPO_UNIT_HEIGHT,
+                ..column
+            });
+        let bottom = tempo_unit.map_or(bottom, |rect| rect.y - TEMPO_UNIT_GAP);
         Self {
             title,
+            tempo_unit,
             progress_bar,
             sandwich: Viewport {
                 y: top,
@@ -375,6 +408,7 @@ struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
     score: &'a CompiledScore,
     island_layout: IslandLayout,
     title: Svgr<'static>,
+    tempo_units: HashMap<SceneId, Svgr<'static>>,
     layouts: HashMap<SceneId, SceneLayout>,
     sandwich_cache_keys: HashMap<(SceneId, usize), u64>,
     frames: usize,
@@ -396,12 +430,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .title()
             .map(str::trim)
             .filter(|title| options.islands.title.show && !title.is_empty());
-        let island_layout = IslandLayout::resolve(
-            WIDTH,
-            HEIGHT,
-            title.is_some(),
-            options.islands.progress_bar.show,
-        );
+        let island_layout = IslandLayout::resolve(WIDTH, HEIGHT, title.is_some(), options.islands);
         let mut layouts = HashMap::with_capacity(score.scenes().len());
         for scene in score.scenes() {
             let layout = resolve_layout(scene, island_layout.sandwich).map_err(|source| {
@@ -427,10 +456,40 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .map_or_else(Svgr::empty, |(title, rect)| {
                 draw_title(title, rect, options.islands.title.text_color)
             });
+        let tempo_units = island_layout
+            .tempo_unit
+            .map(|rect| {
+                let mut fonts = usvgr::fontdb::Database::new();
+                fonts.load_system_fonts();
+                let svg_options = usvgr::Options {
+                    font_family: BackendOptions::default().default_font.to_owned(),
+                    ..usvgr::Options::default()
+                };
+                let mut cache = usvgr::Cache::new_with_text_cache(TEXT_CACHE_CAPACITY);
+                score
+                    .scenes()
+                    .iter()
+                    .map(|scene| {
+                        (
+                            scene.id,
+                            draw_tempo_unit(
+                                scene,
+                                rect,
+                                options.islands.tempo_unit,
+                                &fonts,
+                                &svg_options,
+                                &mut cache,
+                            ),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Self {
             score,
             island_layout,
             title,
+            tempo_units,
             layouts,
             sandwich_cache_keys,
             frames,
@@ -446,6 +505,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
     fn draw_frame(&self, index: usize, fps: usize) -> Svgr<'static> {
         let title = self.title.clone();
         let mut sandwich = Svgr::empty();
+        let mut tempo_unit = Svgr::empty();
         let mut progress = Svgr::empty();
         if let Some(mut active) = resolve_frame(self.score, index, fps)
             && let Some(layout) = self.layouts.get(&active.scene_id)
@@ -458,6 +518,9 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 cache_key,
                 self.islands.sandwich,
             );
+            if let Some(line) = self.tempo_units.get(&active.scene_id) {
+                tempo_unit = line.clone();
+            }
             if let Some(rect) = self.island_layout.progress_bar {
                 progress = draw_progress_bar(rect, active.progress, self.islands.progress_bar);
             }
@@ -467,6 +530,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 <rect width={WIDTH} height={HEIGHT} fill={self.background.svg()} />
                 {title}
                 {sandwich}
+                {tempo_unit}
                 {progress}
             </svg>
         )
@@ -486,6 +550,63 @@ fn draw_title(title: &str, rect: Viewport, text_color: RgbColor) -> Svgr<'static
     );
     title.svg_tree.nodes[0].as_mut().unwrap().static_hash = Some(TITLE_CACHE_KEY);
     title
+}
+
+fn draw_tempo_unit(
+    scene: &CompiledScene,
+    rect: Viewport,
+    options: TempoUnitOptions,
+    fonts: &usvgr::fontdb::Database,
+    svg_options: &usvgr::Options<'_>,
+    cache: &mut usvgr::Cache,
+) -> Svgr<'static> {
+    let bpm = format!("{:?}", scene.bpm);
+    let bpm = bpm.strip_suffix(".0").unwrap_or(&bpm);
+    let unit = scene.unit;
+    let label = match (options.show_tempo, options.show_unit) {
+        (true, true) => format!("= {bpm} | Unit = {}/{}", unit.numerator, unit.denominator),
+        (true, false) => format!("= {bpm}"),
+        (false, true) => format!("Unit = {}/{}", unit.numerator, unit.denominator),
+        (false, false) => return Svgr::empty(),
+    };
+    let label = Svgr::from(label);
+    let color = TITLE_COLOR.svg();
+    let (note, text_x) = if options.show_tempo {
+        let note = svgr!(
+            <ellipse cx="5" cy="22" rx="5" ry="3" fill={color.clone()} />
+            <line x1="9" x2="9" y1="7" y2="22" stroke={color.clone()} stroke-width="2" />
+        );
+        (note, 17_u32)
+    } else {
+        (Svgr::empty(), 0)
+    };
+    let line = svgr!(
+        <g>
+            {note}
+            <text x={text_x} y="24" font-family={TEMPO_UNIT_FONT}
+                font-size={TEMPO_UNIT_FONT_SIZE} fill={color}>{label}</text>
+        </g>
+    );
+    let measured = svgr!(
+        <svg xmlns="http://www.w3.org/2000/svg" width={rect.width} height={rect.height}>
+            {line.clone()}
+        </svg>
+    );
+    let Ok(tree) = measured.into_svg_tree(svg_options, cache, fonts) else {
+        return Svgr::empty();
+    };
+    // Measure the composed vector note and shaped text together for visual centering.
+    let bounds = tree.root().abs_stroke_bounding_box();
+    let scale = (f64::from(rect.width) / f64::from(bounds.width()).max(1.0)).min(1.0);
+    let x = (f64::from(rect.width) - f64::from(bounds.width()) * scale) * 0.5
+        - f64::from(bounds.x()) * scale;
+    let y = f64::from(rect.height) * (1.0 - scale) * 0.5;
+    let transform = SvgAttributeValue::Transform(Transform::new(scale, 0.0, 0.0, scale, x, y));
+    svgr!(
+        <svg x={rect.x} y={rect.y} width={rect.width} height={rect.height} overflow="hidden">
+            <g transform={transform}>{line}</g>
+        </svg>
+    )
 }
 
 fn draw_sandwich(
@@ -588,7 +709,9 @@ mod tests {
                 (false, true, 64, 100),
                 (true, true, 120, 100),
             ] {
-                let layout = IslandLayout::resolve(width, height, title, progress);
+                let mut options = IslandOptions::default();
+                options.progress_bar.show = progress;
+                let layout = IslandLayout::resolve(width, height, title, options);
                 assert_eq!(
                     layout.sandwich,
                     Viewport {
@@ -616,6 +739,40 @@ mod tests {
                         height: 12,
                     })
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn tempo_unit_only_reserves_space_when_at_least_one_value_is_visible() {
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            for progress in [false, true] {
+                for (show_tempo, show_unit) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let mut options = IslandOptions::default();
+                    options.progress_bar.show = progress;
+                    options.tempo_unit = TempoUnitOptions {
+                        show_tempo,
+                        show_unit,
+                    };
+                    let layout = IslandLayout::resolve(width, height, true, options);
+                    let bottom = height - if progress { 100 } else { 64 };
+                    let shown = show_tempo || show_unit;
+                    assert_eq!(
+                        layout.tempo_unit,
+                        shown.then_some(Viewport {
+                            x: 64,
+                            y: bottom - 32,
+                            width: width - 128,
+                            height: 32,
+                        }),
+                    );
+                    assert_eq!(
+                        layout.sandwich.y + layout.sandwich.height,
+                        bottom - if shown { 48 } else { 0 },
+                    );
+                }
             }
         }
     }
@@ -701,6 +858,43 @@ mod tests {
         let track = frame.pixel(1840, 1014).unwrap();
         assert_eq!([fill.red(), fill.green(), fill.blue()], [0, 255, 0]);
         assert_eq!([track.red(), track.green(), track.blue()], [0, 0, 255]);
+    }
+
+    #[test]
+    fn tempo_unit_centers_each_visible_combination_and_changes_at_scene_boundaries() {
+        let score = crate::compile_score(
+            r#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16","repeat":2},
+                {"rhythm":"1","bpm":90.5,"unit":"1/8"}]}"#,
+        )
+        .unwrap();
+        let mut fonts = usvgr::fontdb::Database::new();
+        fonts.load_system_fonts();
+        for (show_tempo, show_unit) in [(true, false), (false, true), (true, true)] {
+            let mut options = RenderOptions::default();
+            options.islands.tempo_unit = TempoUnitOptions {
+                show_tempo,
+                show_unit,
+            };
+            let video = TestVideo::prepare(&score, options).unwrap();
+            let mut cache = SvgrCache::new(20);
+            let first = draw(&video, 0, &mut cache, &fonts);
+            let repeat = draw(&video, 3, &mut cache, &fonts);
+            let next = draw(&video, 6, &mut cache, &fonts);
+            let rect = video.island_layout.tempo_unit.unwrap();
+            let begin = (rect.y * WIDTH) as usize;
+            let end = ((rect.y + rect.height) * WIDTH) as usize;
+            let pixels = &first.pixels()[begin..end];
+            assert_eq!(pixels, &repeat.pixels()[begin..end]);
+            assert!(pixels != &next.pixels()[begin..end]);
+            let background = first.pixel(0, 0).unwrap();
+            let columns = pixels.iter().enumerate().filter_map(|(index, &pixel)| {
+                (pixel != background).then_some((index as u32 % WIDTH) as i32)
+            });
+            let left = columns.clone().min().unwrap();
+            let right = columns.max().unwrap();
+            assert!((left + right + 1 - WIDTH as i32).abs() <= 2);
+            assert_eq!(cache.static_cache_len(), 2);
+        }
     }
 
     #[test]

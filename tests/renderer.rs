@@ -102,6 +102,32 @@ fn render_config_accepts_nested_island_visibility() {
 }
 
 #[test]
+fn render_config_accepts_independent_tempo_and_unit_toggles() {
+    for (json, tempo, unit) in [
+        (r#"{"islands":{"tempo_unit":{}}}"#, false, false),
+        (
+            r#"{"islands":{"tempo_unit":{"show_tempo":true}}}"#,
+            true,
+            false,
+        ),
+        (
+            r#"{"islands":{"tempo_unit":{"show_unit":true}}}"#,
+            false,
+            true,
+        ),
+        (
+            r#"{"islands":{"tempo_unit":{"show_tempo":true,"show_unit":true}}}"#,
+            true,
+            true,
+        ),
+    ] {
+        let options: RenderOptions = serde_json::from_str(json).unwrap();
+        assert_eq!(options.islands.tempo_unit.show_tempo, tempo);
+        assert_eq!(options.islands.tempo_unit.show_unit, unit);
+    }
+}
+
+#[test]
 fn renderer_checks_the_output_format_and_frame_limit() {
     let score = compile_score(SHORT_SCORE).unwrap();
     assert!(matches!(

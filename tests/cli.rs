@@ -19,6 +19,8 @@ fn help_and_version_describe_the_render_command() {
     assert!(help.contains("--output"));
     assert!(help.contains("--overwrite"));
     assert!(help.contains("--show-progress-bar"));
+    assert!(help.contains("--show-tempo"));
+    assert!(help.contains("--show-unit"));
     assert!(help.contains("--no-title"));
     assert!(help.contains("--no-tile-labels"));
     assert!(help.contains("--config"));

@@ -35,6 +35,12 @@ struct RenderCommand {
     /// Show the progress bar in the video.
     #[arg(long)]
     show_progress_bar: bool,
+    /// Show the current scene's tempo in the video.
+    #[arg(long)]
+    show_tempo: bool,
+    /// Show the current scene's unit length in the video.
+    #[arg(long)]
+    show_unit: bool,
     /// JSON file with render settings.
     #[arg(long)]
     config: Option<PathBuf>,
@@ -101,6 +107,12 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     }
     if command.show_progress_bar {
         options.islands.progress_bar.show = true;
+    }
+    if command.show_tempo {
+        options.islands.tempo_unit.show_tempo = true;
+    }
+    if command.show_unit {
+        options.islands.tempo_unit.show_unit = true;
     }
 
     let (source, json) = if command.input.as_os_str() == "-" {
