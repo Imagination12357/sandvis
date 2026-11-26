@@ -1,4 +1,4 @@
-//! Draws score frames and writes a silent MP4 through the fframes CPU backend.
+//! Draws score frames and writes MP4 videos or PNG previews through the fframes CPU backend.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -15,13 +15,13 @@ use fframes::usvgr::{
     },
 };
 use fframes::{
-    AudioMap, Duration, FFramesContext, FFramesLoggerVariant, Frame,
+    AudioMap, CpuFrameRenderer, Duration, FFramesContext, FFramesLoggerVariant, Frame, Previewer,
     RenderOptions as BackendOptions, Svgr, Video, cpu::CpuRenderingBackend, svgr,
 };
 use serde::Deserialize;
 use tempfile::{Builder, TempPath};
 
-use crate::time::{frame_count, resolve_frame};
+use crate::time::{frame_count, frame_index_at_time, resolve_frame};
 use crate::{
     CompiledScene, CompiledScore, LayoutError, NodeId, SceneId, SceneLayout, Viewport,
     resolve_layout,
@@ -52,7 +52,12 @@ const STATIC_CACHE_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug)]
 pub enum RenderError {
     UnsupportedOutput,
+    UnsupportedPreviewOutput,
     UnsupportedFrameRate(usize),
+    PreviewTimeOutOfRange {
+        seconds: f64,
+        duration: f64,
+    },
     FrameLimit {
         maximum: usize,
     },
@@ -62,21 +67,30 @@ pub enum RenderError {
     },
     Io(io::Error),
     Encoding(String),
+    Preview(String),
 }
 
 impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedOutput => f.write_str("output path must end in .mp4"),
+            Self::UnsupportedPreviewOutput => f.write_str("output path must end in .png"),
             Self::UnsupportedFrameRate(fps) => {
                 write!(f, "unsupported frame rate {fps}; choose 24, 30, or 60 fps")
             }
             Self::FrameLimit { maximum } => {
                 write!(f, "video exceeds {maximum} frames")
             }
+            Self::PreviewTimeOutOfRange { seconds, duration } => {
+                write!(
+                    f,
+                    "invalid preview time {seconds}; expected seconds in [0, {duration})"
+                )
+            }
             Self::Layout { scene_id, source } => write!(f, "layout for Scene {scene_id}: {source}"),
-            Self::Io(source) => write!(f, "video output: {source}"),
+            Self::Io(source) => write!(f, "output: {source}"),
             Self::Encoding(message) => write!(f, "video encoding: {message}"),
+            Self::Preview(message) => write!(f, "PNG preview: {message}"),
         }
     }
 }
@@ -283,18 +297,50 @@ pub fn render_video_with_options(
     output: &Path,
     options: RenderOptions,
 ) -> Result<(), RenderError> {
+    render_with_options(score, output, options, RenderTarget::Video)
+}
+
+/// Saves the video frame visible at `seconds` as a PNG with the selected render options.
+/// The time must be finite and in `[0, score.duration_seconds())`.
+pub fn render_preview_with_options(
+    score: &CompiledScore,
+    output: &Path,
+    seconds: f64,
+    options: RenderOptions,
+) -> Result<(), RenderError> {
+    render_with_options(score, output, options, RenderTarget::Preview(seconds))
+}
+
+#[derive(Clone, Copy)]
+enum RenderTarget {
+    Video,
+    Preview(f64),
+}
+
+fn render_with_options(
+    score: &CompiledScore,
+    output: &Path,
+    options: RenderOptions,
+    target: RenderTarget,
+) -> Result<(), RenderError> {
     match (options.resolution, options.fps) {
-        (RenderResolution::Hd720, 24) => render_preset::<1280, 720, 24>(score, output, options),
-        (RenderResolution::Hd720, 30) => render_preset::<1280, 720, 30>(score, output, options),
-        (RenderResolution::Hd720, 60) => render_preset::<1280, 720, 60>(score, output, options),
+        (RenderResolution::Hd720, 24) => {
+            render_preset::<1280, 720, 24>(score, output, options, target)
+        }
+        (RenderResolution::Hd720, 30) => {
+            render_preset::<1280, 720, 30>(score, output, options, target)
+        }
+        (RenderResolution::Hd720, 60) => {
+            render_preset::<1280, 720, 60>(score, output, options, target)
+        }
         (RenderResolution::FullHd1080, 24) => {
-            render_preset::<1920, 1080, 24>(score, output, options)
+            render_preset::<1920, 1080, 24>(score, output, options, target)
         }
         (RenderResolution::FullHd1080, 30) => {
-            render_preset::<1920, 1080, 30>(score, output, options)
+            render_preset::<1920, 1080, 30>(score, output, options, target)
         }
         (RenderResolution::FullHd1080, 60) => {
-            render_preset::<1920, 1080, 60>(score, output, options)
+            render_preset::<1920, 1080, 60>(score, output, options, target)
         }
         (_, fps) => Err(RenderError::UnsupportedFrameRate(fps)),
     }
@@ -304,12 +350,20 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
     score: &CompiledScore,
     output: &Path,
     options: RenderOptions,
+    target: RenderTarget,
 ) -> Result<(), RenderError> {
+    let (extension, staging_name) = match target {
+        RenderTarget::Video => ("mp4", "video.mp4"),
+        RenderTarget::Preview(_) => ("png", "preview.png"),
+    };
     if !output
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+        .is_some_and(|output_extension| output_extension.eq_ignore_ascii_case(extension))
     {
-        return Err(RenderError::UnsupportedOutput);
+        return Err(match target {
+            RenderTarget::Video => RenderError::UnsupportedOutput,
+            RenderTarget::Preview(_) => RenderError::UnsupportedPreviewOutput,
+        });
     }
     if !options.overwrite {
         match fs::symlink_metadata(output) {
@@ -319,6 +373,17 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
         }
     }
     let video = ScoreVideo::<WIDTH, HEIGHT, FPS>::prepare(score, options)?;
+    let preview_frame = match target {
+        RenderTarget::Video => None,
+        RenderTarget::Preview(seconds) => Some(
+            frame_index_at_time(score, video.frames, FPS, seconds).ok_or(
+                RenderError::PreviewTimeOutOfRange {
+                    seconds,
+                    duration: score.duration_seconds(),
+                },
+            )?,
+        ),
+    };
     let directory = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -328,26 +393,33 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
         .tempdir_in(directory)
         .map_err(RenderError::Io)?;
     let scratch_path = scratch.path().to_path_buf();
-    let staging_file = scratch_path.join("video.mp4");
+    let staging_file = scratch_path.join(staging_name);
     let mut backend = BackendOptions {
         load_system_fonts: true,
         tmp_files_directory: Some(&scratch_path),
         ..Default::default()
     };
-    backend.video_encoder_options.preferred_encoder = Some("libx264");
     if options.quiet {
         backend.logger = FFramesLoggerVariant::Silent;
     }
-    fframes::render(
-        &staging_file,
-        &video,
-        CpuRenderingBackend {
-            text_cache_capacity: TEXT_CACHE_CAPACITY,
-            ..Default::default()
-        },
-        &backend,
-    )
-    .map_err(|error| RenderError::Encoding(error.to_string()))?;
+    if let Some(index) = preview_frame {
+        let png = Previewer::new(&video, &backend)
+            .and_then(|mut preview| preview.render(index, &mut CpuFrameRenderer::default()))
+            .and_then(|frame| frame.save_png(&staging_file));
+        png.map_err(|error| RenderError::Preview(error.to_string()))?;
+    } else {
+        backend.video_encoder_options.preferred_encoder = Some("libx264");
+        fframes::render(
+            &staging_file,
+            &video,
+            CpuRenderingBackend {
+                text_cache_capacity: TEXT_CACHE_CAPACITY,
+                ..Default::default()
+            },
+            &backend,
+        )
+        .map_err(|error| RenderError::Encoding(error.to_string()))?;
+    }
     if options.overwrite {
         fs::rename(staging_file, output).map_err(RenderError::Io)
     } else {

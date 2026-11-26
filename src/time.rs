@@ -54,6 +54,22 @@ pub(crate) fn frame_count(score: &CompiledScore, fps: usize) -> Option<usize> {
 }
 
 #[cfg(any(test, feature = "render"))]
+pub(crate) fn frame_index_at_time(
+    score: &CompiledScore,
+    frame_count: usize,
+    fps: usize,
+    seconds: f64,
+) -> Option<usize> {
+    if frame_count == 0 || fps == 0 || !(0.0..score.duration_seconds()).contains(&seconds) {
+        return None;
+    }
+    // Compare rounded frame timestamps just as resolve_time compares score boundaries.
+    Some(latest_boundary(frame_count as u128, seconds, |index| {
+        index as f64 / fps as f64
+    }) as usize)
+}
+
+#[cfg(any(test, feature = "render"))]
 pub(crate) fn resolve_frame(
     score: &CompiledScore,
     index: usize,
@@ -125,6 +141,32 @@ fn latest_boundary(count: u128, seconds: f64, boundary: impl Fn(u128) -> f64) ->
 mod tests {
     use super::*;
     use crate::compile_score;
+
+    #[test]
+    fn preview_selects_the_frame_visible_at_the_requested_time() {
+        let score =
+            compile_score(r#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16"}]}"#).unwrap();
+        for fps in [24, 30, 60] {
+            let count = frame_count(&score, fps).unwrap();
+            let at = |seconds| frame_index_at_time(&score, count, fps, seconds);
+            assert_eq!(at(0.0), Some(0));
+            for index in 1..count {
+                let boundary = index as f64 / fps as f64;
+                assert_eq!(at(boundary.next_down()), Some(index - 1));
+                assert_eq!(at(boundary), Some(index));
+            }
+            assert_eq!(at(score.duration_seconds().next_down()), Some(count - 1));
+            for invalid in [
+                -0.01,
+                f64::NAN,
+                f64::INFINITY,
+                score.duration_seconds(),
+                1.0,
+            ] {
+                assert_eq!(at(invalid), None);
+            }
+        }
+    }
 
     #[test]
     fn frame_count_and_sampling_share_the_exact_score_end() {

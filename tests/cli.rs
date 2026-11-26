@@ -36,10 +36,22 @@ fn help_and_version_describe_the_render_command() {
 }
 
 #[test]
+fn preview_help_lists_the_timestamp_and_shared_render_options() {
+    let result = sandvis().args(["preview", "--help"]).output().unwrap();
+    assert!(result.status.success());
+    let help = String::from_utf8_lossy(&result.stdout);
+    for flag in ["--at", "--config", "--fps", "--overwrite", "--show-tempo"] {
+        assert!(help.contains(flag), "{flag}");
+    }
+}
+
+#[test]
 fn usage_errors_exit_two_and_report_on_stderr() {
     for args in [
         &[][..],
         &["render", "score.json"],
+        &["preview", "score.json"],
+        &["render", "score.json", "-o", "out.mp4", "--at", "0"],
         &["compile", "score.json"],
         &["render", "score.json", "-o", "out.mp4", "-y"],
         &["render", "score.json", "-o", "out.mp4", "--force"],
@@ -63,13 +75,80 @@ fn usage_errors_exit_two_and_report_on_stderr() {
 #[cfg(not(feature = "render"))]
 #[test]
 fn a_build_without_the_renderer_explains_how_to_enable_it() {
-    let result = sandvis()
-        .args(["render", "missing.json", "-o", "out.mp4"])
-        .output()
-        .unwrap();
-    assert_eq!(result.status.code(), Some(1));
-    assert!(result.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("--features render"));
+    for (command, output) in [("render", "out.mp4"), ("preview", "out.png")] {
+        let result = sandvis()
+            .args([command, "missing.json", "-o", output])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--features render"));
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn preview_writes_a_png_and_only_replaces_it_after_success() {
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("score.json");
+    let output = directory.path().join("preview.PNG");
+    let config = directory.path().join("render.json");
+    fs::write(
+        &input,
+        br#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16"}]}"#,
+    )
+    .unwrap();
+    fs::write(&config, br#"{"resolution":"1280x720","fps":30}"#).unwrap();
+    let preview = |args: &[&str]| {
+        sandvis()
+            .arg("preview")
+            .arg(&input)
+            .arg("-o")
+            .arg(&output)
+            .arg("--config")
+            .arg(&config)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let first = preview(&[]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(first.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&first.stdout).trim(),
+        output.display().to_string()
+    );
+    let first_png = fs::read(&output).unwrap();
+    assert_eq!(&first_png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&first_png[16..20], &1280_u32.to_be_bytes());
+    assert_eq!(&first_png[20..24], &720_u32.to_be_bytes());
+
+    let existing = preview(&["--at", "0.1"]);
+    assert_eq!(existing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&existing.stderr).contains("--overwrite"));
+    for seconds in ["-0.01", "NaN", "inf", "0.3"] {
+        let invalid = preview(&["--overwrite", "--at", seconds]);
+        assert_eq!(invalid.status.code(), Some(1));
+        assert!(invalid.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid preview time"));
+    }
+    assert!(fs::read(&output).unwrap() == first_png);
+    let next = preview(&["--overwrite", "--at", "0.1", "--resolution", "1920x1080"]);
+    assert!(
+        next.status.success(),
+        "{}",
+        String::from_utf8_lossy(&next.stderr)
+    );
+    let next_png = fs::read(&output).unwrap();
+    assert_eq!(&next_png[16..20], &1920_u32.to_be_bytes());
+    assert_eq!(&next_png[20..24], &1080_u32.to_be_bytes());
 }
 
 #[cfg(feature = "render")]
@@ -142,21 +221,23 @@ fn overwrite_preserves_the_input_score_and_config() {
         (config.clone(), "render config"),
         (subdirectory.join("..").join("score.mp4"), "input score"),
     ] {
-        let result = sandvis()
-            .arg("render")
-            .arg(&input)
-            .arg("--config")
-            .arg(&config)
-            .arg("--output")
-            .arg(&output)
-            .arg("--overwrite")
-            .output()
-            .unwrap();
-        assert!(fs::read(&input).unwrap() == score_json, "{output:?}");
-        assert_eq!(fs::read(&config).unwrap(), b"{}", "{output:?}");
-        assert_eq!(result.status.code(), Some(1), "{output:?}");
-        assert!(result.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&result.stderr).contains(protected_file));
+        for command in ["render", "preview"] {
+            let result = sandvis()
+                .arg(command)
+                .arg(&input)
+                .arg("--config")
+                .arg(&config)
+                .arg("--output")
+                .arg(&output)
+                .arg("--overwrite")
+                .output()
+                .unwrap();
+            assert!(fs::read(&input).unwrap() == score_json, "{output:?}");
+            assert_eq!(fs::read(&config).unwrap(), b"{}", "{output:?}");
+            assert_eq!(result.status.code(), Some(1), "{output:?}");
+            assert!(result.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&result.stderr).contains(protected_file));
+        }
     }
 }
 

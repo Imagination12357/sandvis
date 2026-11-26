@@ -13,14 +13,25 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Render a JSON score as a silent MP4.
-    Render(RenderCommand),
+    Render(RenderArgs),
+    /// Render one frame of a JSON score as a PNG.
+    Preview(PreviewCommand),
 }
 
 #[derive(Args)]
-struct RenderCommand {
+struct PreviewCommand {
+    #[command(flatten)]
+    render: RenderArgs,
+    /// Time in seconds at which to preview the score.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    at: f64,
+}
+
+#[derive(Args)]
+struct RenderArgs {
     /// Score JSON file, or - to read from stdin.
     input: PathBuf,
-    /// Output MP4 file.
+    /// Output file.
     #[arg(short, long)]
     output: PathBuf,
     /// Replace the output file after rendering succeeds.
@@ -54,7 +65,8 @@ struct RenderCommand {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        Command::Render(command) => run_render(command),
+        Command::Render(command) => run_render(command, None),
+        Command::Preview(command) => run_render(command.render, Some(command.at)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -66,16 +78,19 @@ fn main() -> ExitCode {
 }
 
 #[cfg(not(feature = "render"))]
-fn run_render(_: RenderCommand) -> Result<(), String> {
+fn run_render(_: RenderArgs, _: Option<f64>) -> Result<(), String> {
     Err("this build has no renderer. Rebuild SandVis with `--features render`.".to_owned())
 }
 
 #[cfg(feature = "render")]
-fn run_render(command: RenderCommand) -> Result<(), String> {
+fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String> {
     use std::fs::File;
     use std::io::{self, Write};
 
-    use sandvis::{RenderError, RenderOptions, compile_score, render_video_with_options};
+    use sandvis::{
+        RenderError, RenderOptions, compile_score, render_preview_with_options,
+        render_video_with_options,
+    };
 
     let read_from_stdin = command.input.as_os_str() == "-";
     if command.overwrite
@@ -144,7 +159,11 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
     let score = compile_score(&json).map_err(|error| format!("{source}: {error}"))?;
 
     let output = command.output.display();
-    render_video_with_options(&score, &command.output, options).map_err(|error| {
+    let result = match preview_at {
+        Some(seconds) => render_preview_with_options(&score, &command.output, seconds, options),
+        None => render_video_with_options(&score, &command.output, options),
+    };
+    result.map_err(|error| {
         if !command.overwrite
             && matches!(&error, RenderError::Io(source) if source.kind() == io::ErrorKind::AlreadyExists)
         {

@@ -18,6 +18,14 @@ Use `--no-tile-labels` to hide the numbers on sandwich tiles.
 
 Use `--show-tempo` to show the current scene's quarter-note tempo and `--show-unit` to show its tile unit. Both appear below the sandwich. With both enabled, the row reads `♩ = 120 | Unit = 1/8`.
 
+### PNG preview
+
+```sh
+sandvis preview score.json --at 12.5 -o preview.png --config render.json
+```
+
+The preview saves the video frame visible at `--at` seconds. Omit `--at` for the first frame. The time must be finite and lie within the score, before its end. The command uses the same render settings and CLI overrides as `render`, reads from standard input with `-`, and replaces an existing PNG only with `--overwrite`. Build with the same `render` feature.
+
 ### Render settings
 
 Use `--resolution` (`1280x720` or `1920x1080`) and `--fps` (`24`, `30`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. A separate JSON file can set the preset and colors. Explicit CLI options override the file, and omitted fields use the defaults.
@@ -65,6 +73,8 @@ Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_t
 ## Render from Rust
 
 Enable the `render` Cargo feature and compile the input before rendering it. `render_video` uses the default preset. Use `render_video_with_options` to choose a preset and colors. The maximum duration is one hour.
+
+Use `render_preview_with_options(&score, path, seconds, options)` to save a single frame as a PNG.
 
 ```rust
 use std::path::Path;
