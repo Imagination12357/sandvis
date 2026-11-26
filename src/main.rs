@@ -104,13 +104,7 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
         let config = File::open(&path)
             .and_then(read_json)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        if !config.trim_start().starts_with('{') {
-            return Err(format!(
-                "{}: render config must be a JSON object",
-                path.display()
-            ));
-        }
-        serde_json::from_str(&config).map_err(|error| format!("{}: {error}", path.display()))?
+        parse_render_config(&config).map_err(|error| format!("{}: {error}", path.display()))?
     } else {
         RenderOptions::default()
     };
@@ -160,6 +154,29 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
         }
     })?;
     writeln!(io::stdout().lock(), "{output}").map_err(|error| format!("stdout: {error}"))
+}
+
+#[cfg(feature = "render")]
+fn parse_render_config(config: &str) -> Result<sandvis::RenderOptions, String> {
+    if !config.trim_start().starts_with('{') {
+        return Err("render config must be a JSON object".to_owned());
+    }
+
+    let value: serde_json::Value =
+        serde_json::from_str(config).map_err(|error| error.to_string())?;
+    if let Some(islands) = value.get("islands") {
+        let islands = islands
+            .as_object()
+            .ok_or_else(|| "islands must be a JSON object".to_owned())?;
+        for key in ["title", "tempo_unit", "progress_bar", "sandwich"] {
+            if islands.get(key).is_some_and(|value| !value.is_object()) {
+                return Err(format!("islands.{key} must be a JSON object"));
+            }
+        }
+    }
+
+    // Parse the original JSON so duplicate keys remain visible to Serde.
+    serde_json::from_str(config).map_err(|error| error.to_string())
 }
 
 #[cfg(feature = "render")]

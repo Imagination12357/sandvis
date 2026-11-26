@@ -190,6 +190,64 @@ fn renders_a_json_file_to_a_new_output() {
 
 #[cfg(feature = "render")]
 #[test]
+fn render_config_requires_objects_at_each_options_path() {
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("score.json");
+    let config = directory.path().join("render.json");
+    let output = directory.path().join("out.mp4");
+    fs::write(
+        &input,
+        br#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#,
+    )
+    .unwrap();
+
+    for (json, error) in [
+        ("[]", "render config must be a JSON object"),
+        (r#"{"islands":[]}"#, "islands must be a JSON object"),
+        (
+            r#"{"islands":{"title":[false]}}"#,
+            "islands.title must be a JSON object",
+        ),
+        (
+            r#"{"islands":{"tempo_unit":[false,true]}}"#,
+            "islands.tempo_unit must be a JSON object",
+        ),
+        (
+            r#"{"islands":{"progress_bar":[true]}}"#,
+            "islands.progress_bar must be a JSON object",
+        ),
+        (
+            r#"{"islands":{"sandwich":[false]}}"#,
+            "islands.sandwich must be a JSON object",
+        ),
+        (
+            r#"{"islands":{"tempo_unit":null}}"#,
+            "islands.tempo_unit must be a JSON object",
+        ),
+        (r#"{"islands":{},"islands":{}}"#, "duplicate field"),
+    ] {
+        fs::write(&config, json).unwrap();
+        let result = sandvis()
+            .arg("render")
+            .arg(&input)
+            .arg("--config")
+            .arg(&config)
+            .arg("--output")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1), "{json}");
+        assert!(result.stdout.is_empty(), "{json}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains(error), "{json}: {stderr}");
+        assert!(!output.exists(), "{json}");
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
 #[ignore = "requires ffmpeg and ffprobe"]
 fn renders_all_presets_with_config_colors_and_cli_overrides() {
     use std::fs;
