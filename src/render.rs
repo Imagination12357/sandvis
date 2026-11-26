@@ -25,6 +25,10 @@ const INACTIVE_FILL: RgbColor = RgbColor([0x34, 0x44, 0x5a]);
 const TITLE_COLOR: RgbColor = RgbColor([0xf5, 0xf6, 0xf7]);
 const TITLE_HEIGHT: u32 = 40;
 const TITLE_GAP: u32 = 16;
+const CANVAS_MARGIN: u32 = 64;
+const PROGRESS_BOTTOM_MARGIN: u32 = 60;
+const PROGRESS_HEIGHT: u32 = 12;
+const PROGRESS_GAP: u32 = 28;
 const TITLE_CACHE_KEY: u64 = u64::MAX;
 // Keep enough text outlines per worker to reuse label positions and highlight colors.
 const TEXT_CACHE_CAPACITY: usize = 1024;
@@ -330,9 +334,46 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
     }
 }
 
+struct IslandLayout {
+    title: Option<Viewport>,
+    sandwich: Viewport,
+    progress_bar: Option<Viewport>,
+}
+
+impl IslandLayout {
+    fn resolve(width: u32, height: u32, show_title: bool, show_progress_bar: bool) -> Self {
+        let column = Viewport {
+            x: CANVAS_MARGIN,
+            y: CANVAS_MARGIN,
+            width: width - 2 * CANVAS_MARGIN,
+            height: 0,
+        };
+        let title = show_title.then_some(Viewport {
+            height: TITLE_HEIGHT,
+            ..column
+        });
+        let progress_bar = show_progress_bar.then(|| Viewport {
+            y: height - PROGRESS_BOTTOM_MARGIN - PROGRESS_HEIGHT,
+            height: PROGRESS_HEIGHT,
+            ..column
+        });
+        let top = title.map_or(CANVAS_MARGIN, |rect| rect.y + rect.height + TITLE_GAP);
+        let bottom = progress_bar.map_or(height - CANVAS_MARGIN, |rect| rect.y - PROGRESS_GAP);
+        Self {
+            title,
+            progress_bar,
+            sandwich: Viewport {
+                y: top,
+                height: bottom - top,
+                ..column
+            },
+        }
+    }
+}
+
 struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
     score: &'a CompiledScore,
-    viewport: Viewport,
+    island_layout: IslandLayout,
     title: Svgr<'static>,
     layouts: HashMap<SceneId, SceneLayout>,
     sandwich_cache_keys: HashMap<(SceneId, usize), u64>,
@@ -351,32 +392,23 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .ok_or(RenderError::FrameLimit {
                 maximum: max_frames,
             })?;
-        let margin = 64;
         let title = score
             .title()
             .map(str::trim)
             .filter(|title| options.islands.title.show && !title.is_empty());
-        let top_margin = if title.is_some() {
-            margin + TITLE_HEIGHT + TITLE_GAP
-        } else {
-            margin
-        };
-        let bottom_margin = if options.islands.progress_bar.show {
-            100
-        } else {
-            margin
-        };
-        let viewport = Viewport {
-            x: margin,
-            y: top_margin,
-            width: WIDTH - 2 * margin,
-            height: HEIGHT - top_margin - bottom_margin,
-        };
+        let island_layout = IslandLayout::resolve(
+            WIDTH,
+            HEIGHT,
+            title.is_some(),
+            options.islands.progress_bar.show,
+        );
         let mut layouts = HashMap::with_capacity(score.scenes().len());
         for scene in score.scenes() {
-            let layout = resolve_layout(scene, viewport).map_err(|source| RenderError::Layout {
-                scene_id: scene.id,
-                source,
+            let layout = resolve_layout(scene, island_layout.sandwich).map_err(|source| {
+                RenderError::Layout {
+                    scene_id: scene.id,
+                    source,
+                }
             })?;
             layouts.insert(scene.id, layout);
         }
@@ -390,17 +422,15 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .enumerate()
             .map(|(index, state)| (state, index as u64))
             .collect();
+        let title = title
+            .zip(island_layout.title)
+            .map_or_else(Svgr::empty, |(title, rect)| {
+                draw_title(title, rect, options.islands.title.text_color)
+            });
         Ok(Self {
             score,
-            viewport,
-            title: title.map_or_else(Svgr::empty, |title| {
-                draw_title(
-                    title,
-                    margin,
-                    viewport.width,
-                    options.islands.title.text_color,
-                )
-            }),
+            island_layout,
+            title,
             layouts,
             sandwich_cache_keys,
             frames,
@@ -428,9 +458,8 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 cache_key,
                 self.islands.sandwich,
             );
-            if self.islands.progress_bar.show {
-                progress =
-                    draw_progress_bar(self.viewport, active.progress, self.islands.progress_bar);
+            if let Some(rect) = self.island_layout.progress_bar {
+                progress = draw_progress_bar(rect, active.progress, self.islands.progress_bar);
             }
         }
         svgr!(
@@ -444,12 +473,12 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
     }
 }
 
-fn draw_title(title: &str, margin: u32, width: u32, text_color: RgbColor) -> Svgr<'static> {
+fn draw_title(title: &str, rect: Viewport, text_color: RgbColor) -> Svgr<'static> {
     let label = Svgr::from(title.split_whitespace().collect::<Vec<_>>().join(" "));
-    let center = width / 2;
+    let center = rect.width / 2;
     let mut title = svgr!(
         <g>
-            <svg x={margin} y={margin} width={width} height={TITLE_HEIGHT} overflow="hidden">
+            <svg x={rect.x} y={rect.y} width={rect.width} height={rect.height} overflow="hidden">
                 <text x={center} y="32" font-size="32" font-family="Arial, sans-serif"
                     text-anchor="middle" fill={text_color.svg()}>{label}</text>
             </svg>
@@ -506,19 +535,14 @@ fn draw_sandwich(
     sandwich
 }
 
-fn draw_progress_bar(
-    viewport: Viewport,
-    progress: f64,
-    options: ProgressBarOptions,
-) -> Svgr<'static> {
-    let y = viewport.y + viewport.height + 28;
-    let width = viewport.width;
-    let x = viewport.x;
-    let progress_width = f64::from(width) * progress;
+fn draw_progress_bar(rect: Viewport, progress: f64, options: ProgressBarOptions) -> Svgr<'static> {
+    let progress_width = f64::from(rect.width) * progress;
     svgr!(
         <g>
-            <rect x={x} y={y} width={width} height="12" fill={options.track_color.svg()} />
-            <rect x={x} y={y} width={progress_width} height="12" fill={options.fill_color.svg()} />
+            <rect x={rect.x} y={rect.y} width={rect.width} height={rect.height}
+                fill={options.track_color.svg()} />
+            <rect x={rect.x} y={rect.y} width={progress_width} height={rect.height}
+                fill={options.fill_color.svg()} />
         </g>
     )
 }
@@ -555,6 +579,47 @@ mod tests {
     const FPS: usize = 30;
     type TestVideo<'a> = ScoreVideo<'a, WIDTH, HEIGHT, FPS>;
 
+    #[test]
+    fn island_layout_preserves_title_and_progress_bar_positions() {
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            for (title, progress, top, bottom) in [
+                (false, false, 64, 64),
+                (true, false, 120, 64),
+                (false, true, 64, 100),
+                (true, true, 120, 100),
+            ] {
+                let layout = IslandLayout::resolve(width, height, title, progress);
+                assert_eq!(
+                    layout.sandwich,
+                    Viewport {
+                        x: 64,
+                        y: top,
+                        width: width - 128,
+                        height: height - top - bottom
+                    }
+                );
+                assert_eq!(
+                    layout.title,
+                    title.then_some(Viewport {
+                        x: 64,
+                        y: 64,
+                        width: width - 128,
+                        height: 40
+                    })
+                );
+                assert_eq!(
+                    layout.progress_bar,
+                    progress.then_some(Viewport {
+                        x: 64,
+                        y: height - 72,
+                        width: width - 128,
+                        height: 12,
+                    })
+                );
+            }
+        }
+    }
+
     fn draw(
         video: &TestVideo<'_>,
         index: usize,
@@ -590,7 +655,7 @@ mod tests {
         .unwrap();
         let video = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
         assert!(
-            video.viewport.y > 64,
+            video.island_layout.sandwich.y > 64,
             "the title should reserve space above the sandwich"
         );
 
@@ -601,7 +666,7 @@ mod tests {
         assert_eq!(cache.static_cache_len(), 2);
         let last = draw(&video, video.frames - 1, &mut cache, &fonts);
         assert_eq!(cache.static_cache_len(), 3);
-        let header_pixels = (video.viewport.y * WIDTH) as usize;
+        let header_pixels = (video.island_layout.sandwich.y * WIDTH) as usize;
         let header = &first.pixels()[..header_pixels];
         assert!(
             header
@@ -626,7 +691,7 @@ mod tests {
         let mut fonts = usvgr::fontdb::Database::new();
         fonts.load_system_fonts();
         let frame = draw(&video, video.frames / 2, &mut SvgrCache::new(20), &fonts);
-        let header_pixels = (video.viewport.y * WIDTH) as usize;
+        let header_pixels = (video.island_layout.sandwich.y * WIDTH) as usize;
         assert!(
             frame.pixels()[..header_pixels]
                 .iter()
@@ -654,7 +719,7 @@ mod tests {
             .unwrap();
             let options = serde_json::from_str(config).unwrap();
             let video = TestVideo::prepare(&score, options).unwrap();
-            assert_eq!(video.viewport.y, 64);
+            assert_eq!(video.island_layout.sandwich.y, 64);
             assert!(video.title.svg_tree.nodes.is_empty());
         }
     }
