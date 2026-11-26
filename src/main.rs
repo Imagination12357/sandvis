@@ -77,6 +77,29 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
 
     use sandvis::{RenderError, RenderOptions, compile_score, render_video_with_options};
 
+    let read_from_stdin = command.input.as_os_str() == "-";
+    if command.overwrite
+        && let Ok(output) = command.output.canonicalize()
+    {
+        for (source, label) in [
+            (
+                (!read_from_stdin).then_some(command.input.as_path()),
+                "input score",
+            ),
+            (command.config.as_deref(), "render config"),
+        ] {
+            if let Some(source) = source
+                && source.canonicalize().is_ok_and(|path| path == output)
+            {
+                return Err(format!(
+                    "{}: output would overwrite the {label} ({})",
+                    command.output.display(),
+                    source.display()
+                ));
+            }
+        }
+    }
+
     let mut options: RenderOptions = if let Some(path) = command.config {
         let config = File::open(&path)
             .and_then(read_json)
@@ -115,7 +138,7 @@ fn run_render(command: RenderCommand) -> Result<(), String> {
         options.islands.tempo_unit.show_unit = true;
     }
 
-    let (source, json) = if command.input.as_os_str() == "-" {
+    let (source, json) = if read_from_stdin {
         ("stdin".to_owned(), read_json(io::stdin().lock()))
     } else {
         (

@@ -125,6 +125,43 @@ fn renders_from_stdin_and_only_replaces_existing_output_with_overwrite() {
 
 #[cfg(feature = "render")]
 #[test]
+fn overwrite_preserves_the_input_score_and_config() {
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("score.mp4");
+    let config = directory.path().join("config.mp4");
+    let subdirectory = directory.path().join("subdir");
+    fs::create_dir(&subdirectory).unwrap();
+    let score_json = br#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#;
+    fs::write(&input, score_json).unwrap();
+    fs::write(&config, b"{}").unwrap();
+
+    for (output, protected_file) in [
+        (input.clone(), "input score"),
+        (config.clone(), "render config"),
+        (subdirectory.join("..").join("score.mp4"), "input score"),
+    ] {
+        let result = sandvis()
+            .arg("render")
+            .arg(&input)
+            .arg("--config")
+            .arg(&config)
+            .arg("--output")
+            .arg(&output)
+            .arg("--overwrite")
+            .output()
+            .unwrap();
+        assert!(fs::read(&input).unwrap() == score_json, "{output:?}");
+        assert_eq!(fs::read(&config).unwrap(), b"{}", "{output:?}");
+        assert_eq!(result.status.code(), Some(1), "{output:?}");
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(protected_file));
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
 fn renders_a_json_file_to_a_new_output() {
     use std::fs;
 
