@@ -3,7 +3,8 @@
 use std::{fs, path::Path, process::Command};
 
 use sandvis::{
-    RenderError, RenderOptions, RenderResolution, RgbColor, compile_score, render_video,
+    RenderError, RenderOptions, RenderResolution, RgbColor, compile_score, render_preview,
+    render_video,
 };
 
 const SHORT_SCORE: &str = r#"{"measures":[
@@ -128,10 +129,32 @@ fn render_config_accepts_independent_tempo_and_unit_toggles() {
 }
 
 #[test]
+fn default_render_options_preserve_existing_output() {
+    let score = compile_score(SHORT_SCORE).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let video = directory.path().join("output.mp4");
+    let preview = directory.path().join("output.png");
+    fs::write(&video, b"existing video").unwrap();
+    fs::write(&preview, b"existing preview").unwrap();
+
+    for result in [
+        render_video(&score, &video, RenderOptions::default()),
+        render_preview(&score, &preview, 0.0, RenderOptions::default()),
+    ] {
+        assert!(matches!(
+            result,
+            Err(RenderError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists
+        ));
+    }
+    assert_eq!(fs::read(video).unwrap(), b"existing video");
+    assert_eq!(fs::read(preview).unwrap(), b"existing preview");
+}
+
+#[test]
 fn renderer_checks_the_output_format_and_frame_limit() {
     let score = compile_score(SHORT_SCORE).unwrap();
     assert!(matches!(
-        render_video(&score, Path::new("out.txt")),
+        render_video(&score, Path::new("out.txt"), RenderOptions::default()),
         Err(RenderError::UnsupportedOutput)
     ));
 
@@ -139,7 +162,7 @@ fn renderer_checks_the_output_format_and_frame_limit() {
         compile_score(r#"{"measures":[{"rhythm":"1","bpm":60,"unit":"1/4","repeat":3601}]}"#)
             .unwrap();
     assert!(matches!(
-        render_video(&oversized, Path::new("out.mp4")),
+        render_video(&oversized, Path::new("out.mp4"), RenderOptions::default()),
         Err(RenderError::FrameLimit { .. })
     ));
 }
@@ -153,7 +176,7 @@ fn exports_the_expected_frames_without_an_audio_stream() {
     for (name, input, frames) in [("repeat", SHORT_SCORE, "21"), ("demo", DEMO_SCORE, "414")] {
         let score = compile_score(input).unwrap();
         let path = directory.join(format!("{name}.mp4"));
-        render_video(&score, &path).unwrap();
+        render_video(&score, &path, RenderOptions::default()).unwrap();
         let result = Command::new("ffprobe")
             .args([
                 "-v",

@@ -87,10 +87,7 @@ fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String
     use std::fs::File;
     use std::io::{self, Write};
 
-    use sandvis::{
-        RenderError, RenderOptions, compile_score, render_preview_with_options,
-        render_video_with_options,
-    };
+    use sandvis::{RenderError, RenderOptions, compile_score, render_preview, render_video};
 
     let read_from_stdin = command.input.as_os_str() == "-";
     if command.overwrite
@@ -160,8 +157,8 @@ fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String
 
     let output = command.output.display();
     let result = match preview_at {
-        Some(seconds) => render_preview_with_options(&score, &command.output, seconds, options),
-        None => render_video_with_options(&score, &command.output, options),
+        Some(seconds) => render_preview(&score, &command.output, seconds, options),
+        None => render_video(&score, &command.output, options),
     };
     result.map_err(|error| {
         if !command.overwrite

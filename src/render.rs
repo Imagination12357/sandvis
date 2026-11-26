@@ -277,22 +277,9 @@ impl Default for SandwichOptions {
     }
 }
 
-/// Renders a compiled score as a 1920×1080, 30 fps MP4 with no audio track.
+/// Renders a compiled score as a silent MP4 with the selected options.
 /// The score renders up to one hour. The last frame starts before the score ends.
-/// An existing destination can be replaced after encoding succeeds.
-pub fn render_video(score: &CompiledScore, output: &Path) -> Result<(), RenderError> {
-    render_video_with_options(
-        score,
-        output,
-        RenderOptions {
-            overwrite: true,
-            ..RenderOptions::default()
-        },
-    )
-}
-
-/// Renders a video with the selected preset, palette, and output policies.
-pub fn render_video_with_options(
+pub fn render_video(
     score: &CompiledScore,
     output: &Path,
     options: RenderOptions,
@@ -302,7 +289,7 @@ pub fn render_video_with_options(
 
 /// Saves the video frame visible at `seconds` as a PNG with the selected render options.
 /// The time must be finite and in `[0, score.duration_seconds())`.
-pub fn render_preview_with_options(
+pub fn render_preview(
     score: &CompiledScore,
     output: &Path,
     seconds: f64,

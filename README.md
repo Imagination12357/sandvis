@@ -72,18 +72,18 @@ Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_t
 
 ## Render from Rust
 
-Enable the `render` Cargo feature and compile the input before rendering it. `render_video` uses the default preset. Use `render_video_with_options` to choose a preset and colors. The maximum duration is one hour.
-
-Use `render_preview_with_options(&score, path, seconds, options)` to save a single frame as a PNG.
+Enable the `render` Cargo feature and compile the input before rendering it. Pass `RenderOptions::default()` or custom options to either output function. Set `overwrite` to `true` to replace an existing file. The maximum score duration for rendering is one hour.
 
 ```rust
 use std::path::Path;
-use sandvis::{compile_score, render_video};
+use sandvis::{RenderOptions, compile_score, render_preview, render_video};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let input = r#"{"measures":[{"rhythm":"(2 3);(3 2)","bpm":120,"unit":"1/8"}]}"#;
     let score = compile_score(input)?;
-    render_video(&score, Path::new("score.mp4"))?;
+    let options = RenderOptions::default();
+    render_video(&score, Path::new("score.mp4"), options)?;
+    render_preview(&score, Path::new("preview.png"), 0.0, options)?;
     Ok(())
 }
 ```
