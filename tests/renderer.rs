@@ -129,6 +129,28 @@ fn render_config_accepts_independent_tempo_and_unit_toggles() {
 }
 
 #[test]
+fn unavailable_font_family_leaves_existing_outputs_intact() {
+    let score = compile_score(SHORT_SCORE).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for (filename, preview) in [("video.mp4", false), ("preview.png", true)] {
+        let output = directory.path().join(filename);
+        fs::write(&output, b"existing output").unwrap();
+        for family in ["   ", "SandVis Test Nonexistent Family 5c827a"] {
+            let json = serde_json::json!({"font_family": family});
+            let mut options: RenderOptions = serde_json::from_value(json).unwrap();
+            options.overwrite = true;
+            let result = if preview {
+                render_preview(&score, &output, 0.0, options)
+            } else {
+                render_video(&score, &output, options)
+            };
+            assert!(result.unwrap_err().to_string().contains("font family"));
+            assert_eq!(fs::read(&output).unwrap(), b"existing output");
+        }
+    }
+}
+
+#[test]
 fn default_render_options_preserve_existing_output() {
     let score = compile_score(SHORT_SCORE).unwrap();
     let directory = tempfile::tempdir().unwrap();

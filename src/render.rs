@@ -8,7 +8,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use fframes::usvgr::{
-    self,
+    self, fontdb,
     svgtree::{
         SvgAttributeValue,
         svgrtypes::{Color, Transform},
@@ -40,7 +40,7 @@ const PROGRESS_HEIGHT: u32 = 12;
 const PROGRESS_GAP: u32 = 28;
 const TEMPO_UNIT_HEIGHT: u32 = 32;
 const TEMPO_UNIT_GAP: u32 = 16;
-const TEMPO_UNIT_FONT: &str = "Arial, sans-serif";
+const DEFAULT_DECORATION_FONT: &str = "Arial, sans-serif";
 const TEMPO_UNIT_FONT_SIZE: u32 = 22;
 const TITLE_CACHE_KEY: u64 = u64::MAX;
 // Keep enough text outlines per worker to reuse label positions and highlight colors.
@@ -54,6 +54,8 @@ pub enum RenderError {
     UnsupportedOutput,
     UnsupportedPreviewOutput,
     UnsupportedFrameRate(usize),
+    EmptyFontFamily,
+    FontFamilyNotFound(String),
     PreviewTimeOutOfRange {
         seconds: f64,
         duration: f64,
@@ -77,6 +79,13 @@ impl fmt::Display for RenderError {
             Self::UnsupportedPreviewOutput => f.write_str("output path must end in .png"),
             Self::UnsupportedFrameRate(fps) => {
                 write!(f, "unsupported frame rate {fps}; choose 24, 30, or 60 fps")
+            }
+            Self::EmptyFontFamily => f.write_str("font family must not be empty"),
+            Self::FontFamilyNotFound(family) => {
+                write!(
+                    f,
+                    "font family {family:?} was not found in the system fonts"
+                )
             }
             Self::FrameLimit { maximum } => {
                 write!(f, "video exceeds {maximum} frames")
@@ -106,7 +115,7 @@ impl std::error::Error for RenderError {
 }
 
 /// Controls video appearance, final output replacement, and backend status messages.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RenderOptions {
     /// Allow replacement of an existing destination after encoding succeeds.
@@ -121,6 +130,8 @@ pub struct RenderOptions {
     pub fps: usize,
     /// Color of the video canvas behind the islands.
     pub background: RgbColor,
+    /// Installed font family for the title, tile numbers, and tempo and unit text.
+    pub font_family: Option<String>,
     /// Appearance options for the islands drawn in each frame.
     pub islands: IslandOptions,
 }
@@ -133,8 +144,15 @@ impl Default for RenderOptions {
             resolution: RenderResolution::FullHd1080,
             fps: 30,
             background: BACKGROUND,
+            font_family: None,
             islands: IslandOptions::default(),
         }
+    }
+}
+
+impl RenderOptions {
+    fn configured_font_family(&self) -> Option<&str> {
+        self.font_family.as_deref().map(str::trim)
     }
 }
 
@@ -359,7 +377,7 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
             Err(error) => return Err(RenderError::Io(error)),
         }
     }
-    let video = ScoreVideo::<WIDTH, HEIGHT, FPS>::prepare(score, options)?;
+    let video = ScoreVideo::<WIDTH, HEIGHT, FPS>::prepare(score, &options)?;
     let preview_frame = match target {
         RenderTarget::Video => None,
         RenderTarget::Preview(seconds) => Some(
@@ -386,6 +404,9 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
         tmp_files_directory: Some(&scratch_path),
         ..Default::default()
     };
+    if let Some(family) = options.configured_font_family() {
+        backend.default_font = family;
+    }
     if options.quiet {
         backend.logger = FFramesLoggerVariant::Silent;
     }
@@ -478,7 +499,7 @@ struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
 impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, WIDTH, HEIGHT, FPS> {
     const MAX_CACHED_STATES: usize = STATIC_CACHE_BYTES / (WIDTH as usize * HEIGHT as usize * 4);
 
-    fn prepare(score: &'a CompiledScore, options: RenderOptions) -> Result<Self, RenderError> {
+    fn prepare(score: &'a CompiledScore, options: &RenderOptions) -> Result<Self, RenderError> {
         let max_frames = FPS * MAX_DURATION_SECONDS;
         let frames = frame_count(score, FPS)
             .filter(|&frames| (1..=max_frames).contains(&frames))
@@ -490,6 +511,31 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .map(str::trim)
             .filter(|title| options.islands.title.show && !title.is_empty());
         let island_layout = IslandLayout::resolve(WIDTH, HEIGHT, title.is_some(), options.islands);
+        let family = options.configured_font_family();
+        if family == Some("") {
+            return Err(RenderError::EmptyFontFamily);
+        }
+        let fonts = (family.is_some() || island_layout.tempo_unit.is_some()).then(|| {
+            let mut fonts = fontdb::Database::new();
+            fonts.load_system_fonts();
+            fonts
+        });
+        if let Some((family, fonts)) = family.zip(fonts.as_ref())
+            && fonts
+                .query(&fontdb::Query {
+                    families: &[fontdb::Family::Name(family)],
+                    ..fontdb::Query::default()
+                })
+                .is_none()
+        {
+            return Err(RenderError::FontFamilyNotFound(family.to_owned()));
+        }
+        // An empty SVG family lets usvgr use the exact configured name from its options.
+        let decoration_font = if family.is_some() {
+            ""
+        } else {
+            DEFAULT_DECORATION_FONT
+        };
         let mut layouts = HashMap::with_capacity(score.scenes().len());
         for scene in score.scenes() {
             let layout = resolve_layout(scene, island_layout.sandwich).map_err(|source| {
@@ -513,15 +559,21 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
         let title = title
             .zip(island_layout.title)
             .map_or_else(Svgr::empty, |(title, rect)| {
-                draw_title(title, rect, options.islands.title.text_color)
+                draw_title(
+                    title,
+                    rect,
+                    options.islands.title.text_color,
+                    decoration_font,
+                )
             });
         let tempo_units = island_layout
             .tempo_unit
-            .map(|rect| {
-                let mut fonts = usvgr::fontdb::Database::new();
-                fonts.load_system_fonts();
+            .zip(fonts.as_ref())
+            .map(|(rect, fonts)| {
                 let svg_options = usvgr::Options {
-                    font_family: BackendOptions::default().default_font.to_owned(),
+                    font_family: family
+                        .unwrap_or(BackendOptions::default().default_font)
+                        .to_owned(),
                     ..usvgr::Options::default()
                 };
                 let mut cache = usvgr::Cache::new_with_text_cache(TEXT_CACHE_CAPACITY);
@@ -535,7 +587,8 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                                 scene,
                                 rect,
                                 options.islands.tempo_unit,
-                                &fonts,
+                                fonts,
+                                decoration_font,
                                 &svg_options,
                                 &mut cache,
                             ),
@@ -596,13 +649,18 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
     }
 }
 
-fn draw_title(title: &str, rect: Viewport, text_color: RgbColor) -> Svgr<'static> {
+fn draw_title(
+    title: &str,
+    rect: Viewport,
+    text_color: RgbColor,
+    decoration_font: &'static str,
+) -> Svgr<'static> {
     let label = Svgr::from(title.split_whitespace().collect::<Vec<_>>().join(" "));
     let center = rect.width / 2;
     let mut title = svgr!(
         <g>
             <svg x={rect.x} y={rect.y} width={rect.width} height={rect.height} overflow="hidden">
-                <text x={center} y="32" font-size="32" font-family="Arial, sans-serif"
+                <text x={center} y="32" font-size="32" font-family={decoration_font}
                     text-anchor="middle" fill={text_color.svg()}>{label}</text>
             </svg>
         </g>
@@ -616,6 +674,7 @@ fn draw_tempo_unit(
     rect: Viewport,
     options: TempoUnitOptions,
     fonts: &usvgr::fontdb::Database,
+    decoration_font: &'static str,
     svg_options: &usvgr::Options<'_>,
     cache: &mut usvgr::Cache,
 ) -> Svgr<'static> {
@@ -642,7 +701,7 @@ fn draw_tempo_unit(
     let line = svgr!(
         <g>
             {note}
-            <text x={text_x} y="24" font-family={TEMPO_UNIT_FONT}
+            <text x={text_x} y="24" font-family={decoration_font}
                 font-size={TEMPO_UNIT_FONT_SIZE} fill={color}>{label}</text>
         </g>
     );
@@ -869,7 +928,7 @@ mod tests {
             r#"{"title":"SandVis Demo","measures":[{"rhythm":"1","bpm":150,"unit":"1/16"},{"rhythm":"1"}]}"#,
         )
         .unwrap();
-        let video = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        let video = TestVideo::prepare(&score, &RenderOptions::default()).unwrap();
         assert!(
             video.island_layout.sandwich.y > 64,
             "the title should reserve space above the sandwich"
@@ -903,7 +962,7 @@ mod tests {
                 "progress_bar":{"show":true,"fill_color":"#00FF00","track_color":"#0000FF"}}}"##,
         )
         .unwrap();
-        let video = TestVideo::prepare(&score, options).unwrap();
+        let video = TestVideo::prepare(&score, &options).unwrap();
         let mut fonts = usvgr::fontdb::Database::new();
         fonts.load_system_fonts();
         let frame = draw(&video, video.frames / 2, &mut SvgrCache::new(20), &fonts);
@@ -934,7 +993,7 @@ mod tests {
                 show_tempo,
                 show_unit,
             };
-            let video = TestVideo::prepare(&score, options).unwrap();
+            let video = TestVideo::prepare(&score, &options).unwrap();
             let mut cache = SvgrCache::new(20);
             let first = draw(&video, 0, &mut cache, &fonts);
             let repeat = draw(&video, 3, &mut cache, &fonts);
@@ -971,7 +1030,7 @@ mod tests {
             ))
             .unwrap();
             let options = serde_json::from_str(config).unwrap();
-            let video = TestVideo::prepare(&score, options).unwrap();
+            let video = TestVideo::prepare(&score, &options).unwrap();
             assert_eq!(video.island_layout.sandwich.y, 64);
             assert!(video.title.svg_tree.nodes.is_empty());
         }
@@ -983,7 +1042,7 @@ mod tests {
             r#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16","repeat":2},{"rhythm":"10"}]}"#,
         )
         .unwrap();
-        let video = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        let video = TestVideo::prepare(&score, &RenderOptions::default()).unwrap();
         let key = |index| {
             let frame = resolve_frame(&score, index, FPS).unwrap();
             video.sandwich_cache_key(frame.scene_id, frame.unit_index)
@@ -1001,11 +1060,11 @@ mod tests {
         let score =
             crate::compile_score(r#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#)
                 .unwrap();
-        let visible = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        let visible = TestVideo::prepare(&score, &RenderOptions::default()).unwrap();
         let hidden_options =
             serde_json::from_str(r#"{"islands":{"sandwich":{"show_tile_labels":false}}}"#)
                 .expect("render config should accept show_tile_labels");
-        let hidden = TestVideo::prepare(&score, hidden_options).unwrap();
+        let hidden = TestVideo::prepare(&score, &hidden_options).unwrap();
 
         let mut fonts = usvgr::fontdb::Database::new();
         fonts.load_system_fonts();
@@ -1031,10 +1090,10 @@ mod tests {
         .unwrap();
         let mut options = RenderOptions::default();
         options.islands.progress_bar.show = true;
-        let visible = TestVideo::prepare(&score, options).unwrap();
-        let mut uncached = TestVideo::prepare(&score, options).unwrap();
+        let visible = TestVideo::prepare(&score, &options).unwrap();
+        let mut uncached = TestVideo::prepare(&score, &options).unwrap();
         uncached.sandwich_cache_keys.clear();
-        let hidden = TestVideo::prepare(&score, RenderOptions::default()).unwrap();
+        let hidden = TestVideo::prepare(&score, &RenderOptions::default()).unwrap();
         let mut cached_pixels = SvgrCache::new(20);
         let mut reference_pixels = SvgrCache::new(20);
         let mut fonts = usvgr::fontdb::Database::new();

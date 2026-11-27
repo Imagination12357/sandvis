@@ -70,6 +70,8 @@ Set `islands.tempo_unit.show_tempo` and `islands.tempo_unit.show_unit` independe
 
 Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
 
+Set the optional top-level `font_family` to an installed family name, for example `"font_family": "Malgun Gothic"`. It applies to the title, tile labels, and the Tempo–Unit text in both PNG and MP4 output. The family must be available in the environment that runs SandVis. An empty or unavailable name produces an error before writing the output. Omit the setting to use the default fonts.
+
 ## Render from Rust
 
 Enable the `render` Cargo feature and compile the input before rendering it. Pass `RenderOptions::default()` or custom options to either output function. Set `overwrite` to `true` to replace an existing file. The maximum score duration for rendering is one hour.
@@ -82,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let input = r#"{"measures":[{"rhythm":"(2 3);(3 2)","bpm":120,"unit":"1/8"}]}"#;
     let score = compile_score(input)?;
     let options = RenderOptions::default();
-    render_video(&score, Path::new("score.mp4"), options)?;
+    render_video(&score, Path::new("score.mp4"), options.clone())?;
     render_preview(&score, Path::new("preview.png"), 0.0, options)?;
     Ok(())
 }
