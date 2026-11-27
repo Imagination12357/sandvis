@@ -1,7 +1,35 @@
-use sandvis::{CompileErrorKind, Node, compile_score};
+use sandvis::{CompileErrorKind, Node, compile_score, compile_score_yaml, resolve_time};
 
 fn score(rhythm: &str) -> String {
     format!(r#"{{"measures":[{{"rhythm":"{rhythm}","bpm":120,"unit":"1/8"}}]}}"#)
+}
+
+#[test]
+fn yaml_uses_the_same_score_schema_and_inheritance_as_json() {
+    let yaml = "title: Demo\nmeasures:\n  - rhythm: (2 3)\n    bpm: 120\n    unit: 1/8\n    repeat: 2\n  - rhythm: '3'\n";
+    let json = r#"{"title":"Demo","measures":[{"rhythm":"(2 3)","bpm":120,"unit":"1/8","repeat":2},{"rhythm":"3"}]}"#;
+    let yaml_score = compile_score_yaml(yaml).unwrap();
+    let json_score = compile_score(json).unwrap();
+    assert_eq!(yaml_score.title(), json_score.title());
+    assert_eq!(yaml_score.duration_seconds(), json_score.duration_seconds());
+    for seconds in [0.0, 1.25, 2.5, 3.0] {
+        assert_eq!(
+            resolve_time(&yaml_score, seconds),
+            resolve_time(&json_score, seconds)
+        );
+    }
+
+    for invalid in [
+        "[Demo, []]",
+        "measures: [['3', 120, 1/8]]",
+        "measures: [{rhythm: 3, bpm: 120, unit: 1/8}]",
+        "measures: [{rhythm: '3', bpm: 120, unit: null}]",
+        "measures: [{rhythm: '3', bpm: 120, unit: 1/8, repeat: '2'}]",
+        "measures: [{rhythm: '3', bpm: 120, unit: 1/8, repeat: 2.0}]",
+        "measures: [{rhythm: '3', bpm: 120, bpm: 130, unit: 1/8}]",
+    ] {
+        assert!(compile_score_yaml(invalid).is_err(), "{invalid}");
+    }
 }
 
 #[test]

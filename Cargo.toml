@@ -29,4 +29,5 @@ num-rational = { version = "0.4", default-features = false, features = ["num-big
 num-traits = "0.2"
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
 tempfile = { version = "3.27", optional = true }

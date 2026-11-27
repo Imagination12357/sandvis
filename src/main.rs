@@ -12,9 +12,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Render a JSON score as a silent MP4.
+    /// Render a score as a silent MP4.
     Render(RenderArgs),
-    /// Render one frame of a JSON score as a PNG.
+    /// Render one frame of a score as a PNG.
     Preview(PreviewCommand),
 }
 
@@ -29,7 +29,7 @@ struct PreviewCommand {
 
 #[derive(Args)]
 struct RenderArgs {
-    /// Score JSON file, or - to read from stdin.
+    /// Score JSON or YAML file, or - to read from stdin.
     input: PathBuf,
     /// Output file.
     #[arg(short, long)]
@@ -52,7 +52,7 @@ struct RenderArgs {
     /// Show the current scene's unit length in the video.
     #[arg(long)]
     show_unit: bool,
-    /// JSON file with render settings.
+    /// JSON or YAML file with render settings.
     #[arg(long)]
     config: Option<PathBuf>,
     /// Output resolution (1280x720 or 1920x1080).
@@ -87,7 +87,9 @@ fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String
     use std::fs::File;
     use std::io::{self, Write};
 
-    use sandvis::{RenderError, RenderOptions, compile_score, render_preview, render_video};
+    use sandvis::{
+        RenderError, RenderOptions, compile_score, compile_score_yaml, render_preview, render_video,
+    };
 
     let read_from_stdin = command.input.as_os_str() == "-";
     if command.overwrite
@@ -114,9 +116,10 @@ fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String
 
     let mut options: RenderOptions = if let Some(path) = command.config {
         let config = File::open(&path)
-            .and_then(read_json)
+            .and_then(read_input)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        parse_render_config(&config).map_err(|error| format!("{}: {error}", path.display()))?
+        parse_render_config(&config, is_yaml_path(&path))
+            .map_err(|error| format!("{}: {error}", path.display()))?
     } else {
         RenderOptions::default()
     };
@@ -144,16 +147,27 @@ fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String
         options.islands.tempo_unit.show_unit = true;
     }
 
-    let (source, json) = if read_from_stdin {
-        ("stdin".to_owned(), read_json(io::stdin().lock()))
+    let (source, input) = if read_from_stdin {
+        ("stdin".to_owned(), read_input(io::stdin().lock()))
     } else {
         (
             command.input.display().to_string(),
-            File::open(&command.input).and_then(read_json),
+            File::open(&command.input).and_then(read_input),
         )
     };
-    let json = json.map_err(|error| format!("cannot read {source}: {error}"))?;
-    let score = compile_score(&json).map_err(|error| format!("{source}: {error}"))?;
+    let input = input.map_err(|error| format!("cannot read {source}: {error}"))?;
+    let yaml = if read_from_stdin {
+        // Check syntax independently so a JSON score with invalid fields stays JSON.
+        serde_json::from_str::<&serde_json::value::RawValue>(&input).is_err()
+    } else {
+        is_yaml_path(&command.input)
+    };
+    let score = if yaml {
+        compile_score_yaml(&input)
+    } else {
+        compile_score(&input)
+    }
+    .map_err(|error| format!("{source}: {error}"))?;
 
     let output = command.output.display();
     let result = match preview_at {
@@ -173,30 +187,59 @@ fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String
 }
 
 #[cfg(feature = "render")]
-fn parse_render_config(config: &str) -> Result<sandvis::RenderOptions, String> {
-    if !config.trim_start().starts_with('{') {
-        return Err("render config must be a JSON object".to_owned());
-    }
+fn is_yaml_path(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml")
+    })
+}
 
-    let value: serde_json::Value =
-        serde_json::from_str(config).map_err(|error| error.to_string())?;
+#[cfg(feature = "render")]
+fn parse_render_config(config: &str, yaml: bool) -> Result<sandvis::RenderOptions, String> {
+    let mapping = if yaml {
+        "a YAML mapping"
+    } else {
+        "a JSON object"
+    };
+    let value: serde_json::Value = if yaml {
+        serde_saphyr::from_str_with_options(
+            config,
+            serde_saphyr::options! {
+                strict_booleans: true,
+                non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::Reject,
+            },
+        )
+        .map_err(|error| format!("YAML: {error}"))?
+    } else {
+        if !config.trim_start().starts_with('{') {
+            return Err(format!("render config must be {mapping}"));
+        }
+        serde_json::from_str(config).map_err(|error| error.to_string())?
+    };
+    if !value.is_object() {
+        return Err(format!("render config must be {mapping}"));
+    }
     if let Some(islands) = value.get("islands") {
         let islands = islands
             .as_object()
-            .ok_or_else(|| "islands must be a JSON object".to_owned())?;
+            .ok_or_else(|| format!("islands must be {mapping}"))?;
         for key in ["title", "tempo_unit", "progress_bar", "sandwich"] {
             if islands.get(key).is_some_and(|value| !value.is_object()) {
-                return Err(format!("islands.{key} must be a JSON object"));
+                return Err(format!("islands.{key} must be {mapping}"));
             }
         }
     }
 
-    // Parse the original JSON so duplicate keys remain visible to Serde.
-    serde_json::from_str(config).map_err(|error| error.to_string())
+    if yaml {
+        // serde-saphyr already rejected duplicate mapping keys when reading the value.
+        serde_json::from_value(value).map_err(|error| format!("YAML: {error}"))
+    } else {
+        // Parse the original JSON so duplicate keys remain visible to Serde.
+        serde_json::from_str(config).map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(feature = "render")]
-fn read_json(input: impl std::io::Read) -> std::io::Result<String> {
+fn read_input(input: impl std::io::Read) -> std::io::Result<String> {
     use std::io::{self, Read};
 
     // Bound file and pipe reads to the compiler's JSON input limit.
@@ -208,7 +251,7 @@ fn read_json(input: impl std::io::Read) -> std::io::Result<String> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "JSON input exceeds 16 MiB",
+            "input exceeds 16 MiB",
         ));
     }
     String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))

@@ -271,6 +271,68 @@ fn renders_a_json_file_to_a_new_output() {
 
 #[cfg(feature = "render")]
 #[test]
+fn previews_yaml_files_and_yaml_on_stdin_with_yaml_settings() {
+    use std::{fs, io::Write, process::Stdio};
+
+    let directory = tempfile::tempdir().unwrap();
+    let score = directory.path().join("score.YML");
+    let config = directory.path().join("render.yaml");
+    let file_preview = directory.path().join("file.png");
+    let pipe_preview = directory.path().join("pipe.png");
+    fs::write(
+        &score,
+        "measures:\n  - rhythm: '3'\n    bpm: 150\n    unit: 1/16\n",
+    )
+    .unwrap();
+    fs::write(&config, "resolution: 1280x720\nbackground: '#2020a0'\nislands:\n  tempo_unit:\n    show_tempo: true\n").unwrap();
+    let file = sandvis()
+        .arg("preview")
+        .arg(&score)
+        .arg("--config")
+        .arg(&config)
+        .arg("-o")
+        .arg(&file_preview)
+        .output()
+        .unwrap();
+    assert!(
+        file.status.success(),
+        "{}",
+        String::from_utf8_lossy(&file.stderr)
+    );
+
+    let preview_stdin = |input: &[u8]| {
+        let mut child = sandvis()
+            .args(["preview", "-"])
+            .arg("--config")
+            .arg(&config)
+            .arg("-o")
+            .arg(&pipe_preview)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let invalid_json = preview_stdin(br#"{"measures":[["3",150,"1/16"]]}"#);
+    assert_eq!(invalid_json.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&invalid_json.stderr).contains("scene must be a JSON object"));
+    let pipe = preview_stdin(b"{ measures: [{ rhythm: '3', bpm: 150, unit: 1/16 }] }");
+    assert!(
+        pipe.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pipe.stderr)
+    );
+
+    let png = fs::read(file_preview).unwrap();
+    assert_eq!(&png[16..20], &1280_u32.to_be_bytes());
+    assert_eq!(&png[20..24], &720_u32.to_be_bytes());
+    assert!(png == fs::read(pipe_preview).unwrap());
+}
+
+#[cfg(feature = "render")]
+#[test]
 fn render_config_requires_objects_at_each_options_path() {
     use std::fs;
 

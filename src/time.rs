@@ -143,6 +143,27 @@ mod tests {
     use crate::compile_score;
 
     #[test]
+    fn yaml_bpm_uses_the_original_decimal_for_frame_sampling() {
+        let yaml = "title: 정밀도\nmeasures:\n  - rhythm: '3'\n    bpm: 149.99999999999999999\n    unit: 1/16\n";
+        let score = crate::compile_score_yaml(yaml).unwrap();
+        assert_eq!(frame_count(&score, 30), Some(10));
+        assert!(resolve_frame(&score, 9, 30).is_some());
+        let rounded =
+            crate::compile_score_yaml(&yaml.replace("149.99999999999999999", "150")).unwrap();
+        assert_eq!(frame_count(&rounded, 30), Some(9));
+
+        for bpm in [
+            "\"149.99999999999999999\"",
+            "'149.99999999999999999'",
+            "!!str 150",
+        ] {
+            assert!(
+                crate::compile_score_yaml(&yaml.replace("149.99999999999999999", bpm)).is_err()
+            );
+        }
+    }
+
+    #[test]
     fn preview_selects_the_frame_visible_at_the_requested_time() {
         let score =
             compile_score(r#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16"}]}"#).unwrap();

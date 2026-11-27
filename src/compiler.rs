@@ -1,12 +1,15 @@
 //! Validates score input and compiles independent rhythm trees into scene geometry.
 
 use std::fmt;
+use std::marker::PhantomData;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
+use serde_saphyr::Spanned;
 
 use crate::rhythm::{Node, parse_rhythms};
 
@@ -156,6 +159,7 @@ pub struct CompileError {
 #[derive(Debug)]
 pub enum CompileErrorKind {
     Json(serde_json::Error),
+    Yaml(Box<serde_saphyr::Error>),
     InvalidInput(&'static str),
     RhythmSyntax(&'static str),
     LengthMismatch { expected: usize, actual: usize },
@@ -190,6 +194,7 @@ impl fmt::Display for CompileError {
         }
         match &self.kind {
             CompileErrorKind::Json(error) => write!(f, "JSON: {error}"),
+            CompileErrorKind::Yaml(error) => write!(f, "YAML: {error}"),
             CompileErrorKind::InvalidInput(message)
             | CompileErrorKind::RhythmSyntax(message)
             | CompileErrorKind::Limit(message) => f.write_str(message),
@@ -204,29 +209,92 @@ impl std::error::Error for CompileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.kind {
             CompileErrorKind::Json(error) => Some(error),
+            CompileErrorKind::Yaml(error) => Some(error.as_ref()),
             _ => None,
         }
     }
 }
 
 #[derive(Deserialize)]
-struct ScoreInput<'a> {
+struct ScoreInput<M> {
     #[serde(default, deserialize_with = "present")]
-    title: Option<String>,
-    // Decode each scene separately so type and missing-field errors get a scene index.
-    #[serde(borrow)]
-    measures: Vec<&'a RawValue>,
+    title: Option<InputString>,
+    measures: Vec<M>,
 }
 
 #[derive(Deserialize)]
-struct SceneInput<'a> {
-    rhythm: String,
-    #[serde(borrow, default, deserialize_with = "present")]
-    bpm: Option<&'a RawValue>,
+#[serde(bound(deserialize = "B: Deserialize<'de>"))]
+struct SceneInput<B> {
+    rhythm: InputString,
     #[serde(default, deserialize_with = "present")]
-    unit: Option<String>,
+    bpm: Option<B>,
     #[serde(default, deserialize_with = "present")]
+    unit: Option<InputString>,
+    #[serde(default, deserialize_with = "present_unsigned")]
     repeat: Option<u64>,
+}
+
+impl<B> SceneInput<B> {
+    fn map_bpm<T>(
+        self,
+        parse: impl FnOnce(B) -> Result<T, CompileError>,
+    ) -> Result<SceneInput<T>, CompileError> {
+        Ok(SceneInput {
+            rhythm: self.rhythm,
+            bpm: self.bpm.map(parse).transpose()?,
+            unit: self.unit,
+            repeat: self.repeat,
+        })
+    }
+}
+
+struct InputString(String);
+
+impl<'de> Deserialize<'de> for InputString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringVisitor;
+
+        impl Visitor<'_> for StringVisitor {
+            type Value = InputString;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<InputString, E> {
+                Ok(InputString(value.to_owned()))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<InputString, E> {
+                Ok(InputString(value))
+            }
+        }
+
+        deserializer.deserialize_any(StringVisitor)
+    }
+}
+
+// Require YAML mappings explicitly. Serde's derived structs can accept sequences.
+struct YamlMapping<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for YamlMapping<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MappingVisitor<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for MappingVisitor<T> {
+            type Value = YamlMapping<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a YAML mapping")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(YamlMapping)
+            }
+        }
+
+        deserializer.deserialize_map(MappingVisitor(PhantomData))
+    }
 }
 
 // An omitted property can inherit or default. An explicit null is an invalid value.
@@ -236,6 +304,14 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+fn present_unsigned<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    // YAML's typed integer conversion can coerce quoted scalars. Require a number.
+    serde_json::Number::deserialize(deserializer)?
+        .as_u64()
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("repeat must be an unsigned integer"))
 }
 
 /// Compiles a complete JSON score. Geometry is independent of playback and pixels.
@@ -266,9 +342,61 @@ pub fn compile_score(input: &str) -> Result<CompiledScore, CompileError> {
     if input.trim_start().starts_with('[') {
         return Err(CompileError::invalid("score must be a JSON object"));
     }
-    let raw: ScoreInput<'_> = serde_json::from_str(input)
+    let raw: ScoreInput<&RawValue> = serde_json::from_str(input)
         .map_err(|error| CompileError::new(CompileErrorKind::Json(error)))?;
-    if raw.measures.is_empty() {
+    let measures = raw.measures.into_iter().map(|raw| {
+        if raw.get().starts_with('[') {
+            return Err(CompileError::invalid("scene must be a JSON object"));
+        }
+        let scene: SceneInput<&RawValue> = serde_json::from_str(raw.get())
+            .map_err(|error| CompileError::new(CompileErrorKind::Json(error)))?;
+        scene.map_bpm(|value| Ok(value.get()))
+    });
+    compile_scenes(raw.title, measures)
+}
+
+/// Compiles a complete YAML score using the same timing and validation as JSON.
+pub fn compile_score_yaml(input: &str) -> Result<CompiledScore, CompileError> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(CompileError::new(CompileErrorKind::Limit(
+            "YAML input exceeds 16 MiB",
+        )));
+    }
+    let YamlMapping(raw): YamlMapping<ScoreInput<YamlMapping<SceneInput<Spanned<f64>>>>> =
+        serde_saphyr::from_str_with_options(
+            input,
+            serde_saphyr::options! {
+                strict_booleans: true,
+            },
+        )
+        .map_err(|error| CompileError::new(CompileErrorKind::Yaml(Box::new(error))))?;
+    let measures = raw
+        .measures
+        .into_iter()
+        .map(|YamlMapping(scene)| scene.map_bpm(|value| yaml_bpm_literal(input, value)));
+    compile_scenes(raw.title, measures)
+}
+
+fn yaml_bpm_literal(input: &str, bpm: Spanned<f64>) -> Result<&str, CompileError> {
+    let invalid = || CompileError::invalid("bpm must be an unquoted decimal number");
+    let span = bpm.defined.span();
+    let offset = span.byte_offset().ok_or_else(invalid)? as usize;
+    let length = span.byte_len().ok_or_else(invalid)? as usize;
+    let raw = input.get(offset..offset + length).ok_or_else(invalid)?;
+    // Serde checks the scalar type. Timing uses the source token, never the rounded value.
+    if !raw.starts_with(|c: char| c.is_ascii_digit() || c == '-')
+        || serde_json::from_str::<&RawValue>(raw).is_err()
+    {
+        return Err(invalid());
+    }
+    Ok(raw)
+}
+
+fn compile_scenes<'a>(
+    title: Option<InputString>,
+    measures: impl ExactSizeIterator<Item = Result<SceneInput<&'a str>, CompileError>>,
+) -> Result<CompiledScore, CompileError> {
+    if measures.len() == 0 {
         return Err(CompileError::invalid(
             "measures must contain at least one scene",
         ));
@@ -277,23 +405,26 @@ pub fn compile_score(input: &str) -> Result<CompiledScore, CompileError> {
     let mut scenes = Vec::new();
     let mut remaining_nodes = MAX_SCORE_NODES;
     let mut timeline = Timeline::default();
-    for (index, raw_scene) in raw.measures.iter().enumerate() {
-        let scene = compile_scene(
-            raw_scene,
-            index,
-            scenes.last(),
-            &mut timeline,
-            &mut remaining_nodes,
-        )
-        .map_err(|mut error| {
-            error.scene_index = Some(index);
-            error
-        })?;
+    for (index, input) in measures.enumerate() {
+        let scene = input
+            .and_then(|input| {
+                compile_scene(
+                    input,
+                    index,
+                    scenes.last(),
+                    &mut timeline,
+                    &mut remaining_nodes,
+                )
+            })
+            .map_err(|mut error| {
+                error.scene_index = Some(index);
+                error
+            })?;
         scenes.push(scene);
     }
 
     Ok(CompiledScore {
-        title: raw.title,
+        title: title.map(|text| text.0),
         scenes,
         duration_seconds: rounded_seconds(&timeline.elapsed),
         timings: timeline.timings,
@@ -303,19 +434,14 @@ pub fn compile_score(input: &str) -> Result<CompiledScore, CompileError> {
 }
 
 fn compile_scene(
-    raw: &RawValue,
+    input: SceneInput<&str>,
     id: SceneId,
     previous: Option<&CompiledScene>,
     timeline: &mut Timeline,
     remaining_nodes: &mut usize,
 ) -> Result<CompiledScene, CompileError> {
-    if raw.get().starts_with('[') {
-        return Err(CompileError::invalid("scene must be a JSON object"));
-    }
-    let input: SceneInput<'_> = serde_json::from_str(raw.get())
-        .map_err(|error| CompileError::new(CompileErrorKind::Json(error)))?;
     if let Some(value) = input.bpm {
-        timeline.bpm = Some(parse_bpm(value.get())?);
+        timeline.bpm = Some(parse_bpm(value)?);
     }
     let (bpm, exact_bpm) = timeline
         .bpm
@@ -323,7 +449,7 @@ fn compile_scene(
         .ok_or_else(|| CompileError::invalid("the first scene requires bpm"))?;
     let bpm = *bpm;
     let unit = match input.unit {
-        Some(text) => parse_unit(&text).ok_or_else(|| {
+        Some(text) => parse_unit(&text.0).ok_or_else(|| {
             CompileError::invalid("unit must be a positive fraction such as '1/8'")
         })?,
         None => previous
@@ -340,7 +466,7 @@ fn compile_scene(
         )));
     }
 
-    let trees = parse_rhythms(&input.rhythm, remaining_nodes)?;
+    let trees = parse_rhythms(&input.rhythm.0, remaining_nodes)?;
     let length_units = trees[0].length_units();
     for (index, tree) in trees.iter().enumerate().skip(1) {
         let actual = tree.length_units();
@@ -432,7 +558,7 @@ fn compile_scene(
 }
 
 fn parse_bpm(text: &str) -> Result<(f64, BigRational), CompileError> {
-    let invalid = || CompileError::invalid("bpm must be a positive finite JSON number");
+    let invalid = || CompileError::invalid("bpm must be a positive finite decimal number");
     let bpm = text
         .parse::<f64>()
         .ok()

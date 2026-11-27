@@ -24,7 +24,7 @@ SandVis는 음악의 계층적 박절 구조(Hierarchical Metrical Structure)를
 이 도구는 다음 두 가지 형태로 사용할 수 있어야 한다.
 
 1. **Rust 라이브러리:** 다른 Rust 프로그램에서 입력 파싱, 컴파일, 시간 해석, 레이아웃 계산, 비디오 생성을 호출할 수 있어야 한다.
-2. **CLI:** 명령행에서 JSON 입력을 받아 비디오 파일을 생성할 수 있어야 한다.
+2. **CLI:** 명령행에서 JSON 또는 YAML 입력을 받아 비디오 파일을 생성할 수 있어야 한다.
 
 CLI는 라이브러리 기능을 호출하는 얇은 인터페이스로 구현한다. 핵심 기능이 CLI에 종속되어서는 안 된다.
 
@@ -56,13 +56,13 @@ Score는 비디오로 렌더링할 전체 음악 구조를 나타낸다.
 
 Score는 순서가 있는 Scene들의 집합이다.
 
-JSON의 `measures` 배열이 이 Scene들의 순서를 정의한다.
+스코어의 `measures` 시퀀스가 이 Scene들의 순서를 정의한다.
 
 Score는 오디오 파일이나 음표의 실제 음높이를 포함하지 않는다.
 
 ## 1.2. Scene
 
-**Scene은 JSON의 `measures` 배열에 포함된 객체 하나와 정확히 대응한다.**
+**Scene은 스코어의 `measures` 시퀀스에 포함된 객체 하나와 정확히 대응한다.**
 
 Scene은 다음 요소를 갖는다.
 
@@ -132,11 +132,9 @@ Rhythm 내부의 노드가 Root나 Leaves를 대체하거나 병합해서는 안
 
 # 2. 입력 형식
 
-## 2.1. JSON 구조
+## 2.1. 스코어 구조
 
-입력 파일은 JSON이다.
-
-기본 구조는 다음과 같다.
+입력 파일은 JSON 또는 YAML이다. YAML 파일은 `.yaml` 또는 `.yml` 확장자를 사용한다. 두 형식은 같은 스코어 구조를 따르며, 다음은 JSON 예시다.
 
 ```json
 {
@@ -185,7 +183,7 @@ BPM이 120이면 4분음표 하나의 길이는 0.5초다.
 
 BPM에 대한 기준 음표를 별도로 설정하는 기능은 제공하지 않는다.
 
-BPM은 0보다 크고 유한한 수여야 한다.
+BPM은 0보다 크고 유한한 수여야 한다. 두 입력 형식 모두 따옴표 없는 십진수 또는 지수 표기를 사용하며, 타임라인은 입력에 적힌 숫자의 정밀도를 유지한다.
 
 ### Unit
 
@@ -420,7 +418,7 @@ Rhythm의 개수는 1 이상이다.
 
 단일 Rhythm에는 세미콜론이나 추가 배열 문법이 필요하지 않다.
 
-JSON의 `rhythm` 속성은 다중 Rhythm에서도 문자열 하나를 유지한다.
+스코어의 `rhythm` 속성은 다중 Rhythm에서도 문자열 하나를 유지한다.
 
 ## 3.5. Rhythm 길이
 
@@ -799,7 +797,7 @@ h=K-d+1
 
 각 Scene에 고유한 Scene ID를 부여한다.
 
-Scene ID는 JSON의 `measures` 객체 하나를 식별한다.
+Scene ID는 스코어의 `measures`에 있는 객체 하나를 식별한다.
 
 동일한 내용의 Scene이 여러 번 작성되어도 별도의 ID를 갖는다.
 
@@ -876,7 +874,7 @@ Score Compiler는 입력 DSL을 완전히 검증하고, 렌더링 가능한 논�
 
 Compiler의 책임은 다음과 같다.
 
-1. JSON 파싱
+1. JSON 또는 YAML 파싱
 2. Lisp-like DSL 파싱
 3. 정수 축약 표현 해석
 4. 구조 및 의미 검증
@@ -948,7 +946,7 @@ struct GridRect {
 12. Repeat가 유효하다.
 13. 실제 재생 길이를 계산할 수 있다.
 
-Compiler가 이 조건을 보장하므로 이후 Resolver는 입력 JSON이나 DSL을 다시 검증할 필요가 없다.
+Compiler가 이 조건을 보장하므로 이후 Resolver는 입력 스코어나 DSL을 다시 검증할 필요가 없다.
 
 ---
 
@@ -1291,13 +1289,13 @@ fframes 내부의 `Scene`과 SandVis의 Scene을 반드시 일대일로 대응�
 전체 실행 흐름은 다음과 같다.
 
 ```text
-Input JSON
+Input JSON or YAML
     |
     v
 +-------------------------+
 | Score Compiler          |
 |                         |
-| JSON Parser             |
+| Score Parser            |
 | Rhythm DSL Parser       |
 | Semantic Validation     |
 | Settings Inheritance    |
@@ -1337,7 +1335,7 @@ Compiled Score
 
 음악 구조의 의미를 결정한다.
 
-입력은 JSON 및 DSL이다.
+입력은 JSON 또는 YAML 스코어와 그 안의 Rhythm DSL이다.
 
 출력은 검증된 논리적 Scene들과 직사각형이다.
 
@@ -1410,7 +1408,7 @@ sandvis render input.json -o output.mp4
 
 최소 요구 기능:
 
-- JSON 입력 파일 지정
+- JSON 또는 YAML 입력 파일 지정
 - 출력 비디오 파일 지정
 - 컴파일 오류 출력
 - 렌더링 실패 시 비정상 종료 코드
@@ -1450,7 +1448,7 @@ sandvis render input.json -o output.mp4
 
 다음 상황은 오류여야 한다.
 
-- JSON 파싱 실패
+- JSON 또는 YAML 파싱 실패
 - `measures` 누락 또는 빈 배열
 - Scene의 `rhythm` 누락 또는 빈 문자열
 - 잘못된 DSL 토큰
@@ -1823,7 +1821,7 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
 
 ### Phase 1 — Score Compiler
 
-- JSON 파싱
+- JSON 또는 YAML 파싱
 - DSL 파싱
 - AST 구성
 - 의미 검증
@@ -1872,7 +1870,7 @@ SandVis의 초기 구현은 다음 조건을 모두 만족할 때 완료된 것�
 
 1. Rust 라이브러리로 사용 가능하다.
 2. 동일한 기능을 CLI에서 사용할 수 있다.
-3. JSON과 Lisp-like DSL을 올바르게 파싱한다.
+3. JSON, YAML, Lisp-like DSL을 올바르게 파싱한다.
 4. Scene별 BPM 및 Unit 상속과 Repeat를 처리한다.
 5. 다중 Rhythm의 길이 일치를 검증한다.
 6. Root와 Leaves를 Scene별로 공유한다.

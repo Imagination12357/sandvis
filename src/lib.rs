@@ -9,7 +9,7 @@ mod time;
 
 pub use compiler::{
     CompileError, CompileErrorKind, CompiledRhythm, CompiledScene, CompiledScore, GridRect, NodeId,
-    SceneId, UnitLength, compile_score,
+    SceneId, UnitLength, compile_score, compile_score_yaml,
 };
 pub use layout::{CanvasRect, LayoutError, SceneLayout, Viewport, resolve_layout};
 #[cfg(feature = "render")]

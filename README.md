@@ -4,19 +4,34 @@ SandVis stacks layers of musical meter like a sandwich and renders them as a sil
 
 ## Command line
 
-Build with the `render` feature to turn a JSON score into a silent MP4.
+Build with the `render` feature to turn a JSON or YAML score into a silent MP4.
 
 ```sh
 cargo run --features render -- render input.json -o output.mp4
 ```
 
-Use `-` in place of the input path to read JSON from standard input. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--show-progress-bar` to add a progress bar below the sandwich. The command prints the final path to standard output and errors to standard error.
+Use `-` in place of the input path to read from standard input. SandVis tries YAML when the stream fails JSON syntax parsing. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--show-progress-bar` to add a progress bar below the sandwich. The command prints the final path to standard output and errors to standard error.
 
 The score's optional `title` appears above the sandwich throughout the video. Use `--no-title` to hide it and reclaim the space.
 
 Use `--no-tile-labels` to hide the numbers on sandwich tiles.
 
 Use `--show-tempo` to show the current scene's quarter-note tempo and `--show-unit` to show its tile unit. Both appear below the sandwich. With both enabled, the row reads `♩ = 120 | Unit = 1/8`.
+
+### YAML scores
+
+Use a `.yaml` or `.yml` extension for a YAML file. YAML uses the same fields as JSON.
+
+```yaml
+title: Example
+measures:
+  - rhythm: "(2 3);(3 2)"
+    bpm: 120.5
+    unit: 1/8
+  - rhythm: "3"
+```
+
+Keep `bpm` unquoted to enter a decimal number. Quote a `rhythm` such as `"3"` so YAML reads it as a string.
 
 ### PNG preview
 
@@ -28,7 +43,7 @@ The preview saves the video frame visible at `--at` seconds. Omit `--at` for the
 
 ### Render settings
 
-Use `--resolution` (`1280x720` or `1920x1080`) and `--fps` (`24`, `30`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. A separate JSON file can set the preset and colors. Explicit CLI options override the file, and omitted fields use the defaults.
+Use `--resolution` (`1280x720` or `1920x1080`) and `--fps` (`24`, `30`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. The `--config` file can be JSON or YAML. Explicit CLI options override the file, and omitted fields use the defaults.
 
 ```sh
 sandvis render input.json -o output.mp4 --config render.json --fps 60
@@ -66,6 +81,16 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
 
 Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.progress_bar.show` to `true` to display the progress bar or `islands.title.show` to `false` to hide the title. The CLI flags `--show-progress-bar` and `--no-title` override those settings.
 
+Quote colors in YAML so that `#` stays part of the value.
+
+```yaml
+resolution: 1280x720
+background: "#101722"
+islands:
+  progress_bar:
+    show: true
+```
+
 Set `islands.tempo_unit.show_tempo` and `islands.tempo_unit.show_unit` independently. Both default to `false`. The CLI flags `--show-tempo` and `--show-unit` enable their corresponding fields even if the config file sets them to `false`.
 
 Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
@@ -74,7 +99,7 @@ Set the optional top-level `font_family` to an installed family name, for exampl
 
 ## Render from Rust
 
-Enable the `render` Cargo feature and compile the input before rendering it. Pass `RenderOptions::default()` or custom options to either output function. Set `overwrite` to `true` to replace an existing file. The maximum score duration for rendering is one hour.
+Enable the `render` Cargo feature to render a score. Use `compile_score` for JSON and `compile_score_yaml` for YAML. Pass `RenderOptions::default()` or custom options to either output function. Set `overwrite` to `true` to replace an existing file. The maximum score duration for rendering is one hour.
 
 ```rust
 use std::path::Path;
