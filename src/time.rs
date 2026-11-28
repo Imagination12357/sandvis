@@ -222,6 +222,26 @@ mod tests {
     }
 
     #[test]
+    fn yaml_bpm_accepts_decimal_spellings_with_exact_frame_timing() {
+        for (yaml_bpm, json_bpm, expected_frames) in [
+            ("+120.5", "120.5", 12),
+            ("120.", "120", 12),
+            (".5", "0.5", 2700),
+            ("0120", "120", 12),
+            ("+.14999999999999999999e3", "149.99999999999999999", 10),
+        ] {
+            let yaml = format!("measures: [{{rhythm: '3', bpm: {yaml_bpm}, unit: 1/16}}]");
+            let json =
+                format!(r#"{{"measures":[{{"rhythm":"3","bpm":{json_bpm},"unit":"1/16"}}]}}"#);
+            let yaml_score = crate::compile_score_yaml(&yaml)
+                .unwrap_or_else(|error| panic!("{yaml_bpm}: {error}"));
+            let json_score = compile_score(&json).unwrap();
+            assert_eq!(yaml_score.exact_duration(), json_score.exact_duration());
+            assert_eq!(frame_count(&yaml_score, 30), Some(expected_frames));
+        }
+    }
+
+    #[test]
     fn preview_selects_the_frame_visible_at_the_requested_time() {
         let score =
             compile_score(r#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16"}]}"#).unwrap();

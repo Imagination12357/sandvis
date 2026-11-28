@@ -384,9 +384,7 @@ fn yaml_bpm_literal(input: &str, bpm: Spanned<f64>) -> Result<&str, CompileError
     let length = span.byte_len().ok_or_else(invalid)? as usize;
     let raw = input.get(offset..offset + length).ok_or_else(invalid)?;
     // Serde checks the scalar type. Timing uses the source token, never the rounded value.
-    if !raw.starts_with(|c: char| c.is_ascii_digit() || c == '-')
-        || serde_json::from_str::<&RawValue>(raw).is_err()
-    {
+    if !raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.')) {
         return Err(invalid());
     }
     Ok(raw)
@@ -565,7 +563,8 @@ fn parse_bpm(text: &str) -> Result<(f64, BigRational), CompileError> {
         .filter(|value| value.is_finite() && *value > 0.0)
         .ok_or_else(invalid)?;
 
-    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let unsigned = text.strip_prefix('+').unwrap_or(text);
+    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
     let exponent = exponent.parse::<i64>().map_err(|_| invalid())?;
     let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = format!("{integer}{fraction}");
