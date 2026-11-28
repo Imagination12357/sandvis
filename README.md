@@ -18,6 +18,14 @@ Use `--no-tile-labels` to hide the numbers on sandwich tiles.
 
 Use `--show-tempo` to show the current scene's quarter-note tempo and `--show-unit` to show its tile unit. Both appear below the sandwich. With both enabled, the row reads `♩ = 120 | Unit = 1/8`.
 
+### Render a video excerpt
+
+```sh
+sandvis render score.yaml --start 12 --end 18 -o clip.mp4
+```
+
+Enter times in seconds. Omit `--start` to start at 0 or `--end` to finish at the end of the score. The excerpt includes the frame visible at the start and stops before any frame that starts at or after the end. The progress bar and scene state follow the original score timeline.
+
 ### YAML scores
 
 Use a `.yaml` or `.yml` extension for a YAML file. YAML uses the same fields as JSON.
@@ -100,6 +108,8 @@ Set the optional top-level `font_family` to an installed family name, for exampl
 ## Render from Rust
 
 Enable the `render` Cargo feature to render a score. Use `compile_score` for JSON and `compile_score_yaml` for YAML. Pass `RenderOptions::default()` or custom options to either output function. Set `overwrite` to `true` to replace an existing file. The maximum score duration for rendering is one hour.
+
+Set `RenderOptions.video_range` to a `VideoTimeRange` to render a video excerpt.
 
 ```rust
 use std::path::Path;

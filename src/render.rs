@@ -21,7 +21,7 @@ use fframes::{
 use serde::Deserialize;
 use tempfile::{Builder, TempPath};
 
-use crate::time::{frame_count, frame_index_at_time, resolve_frame};
+use crate::time::{frame_count, frame_index_at_time, frame_range_at_time, resolve_frame};
 use crate::{
     CompiledScene, CompiledScore, LayoutError, NodeId, SceneId, SceneLayout, Viewport,
     resolve_layout,
@@ -54,6 +54,11 @@ pub enum RenderError {
     UnsupportedOutput,
     UnsupportedPreviewOutput,
     UnsupportedFrameRate(usize),
+    VideoTimeRangeOutOfBounds {
+        start: f64,
+        end: f64,
+        duration: f64,
+    },
     EmptyFontFamily,
     FontFamilyNotFound(String),
     PreviewTimeOutOfRange {
@@ -80,6 +85,14 @@ impl fmt::Display for RenderError {
             Self::UnsupportedFrameRate(fps) => {
                 write!(f, "unsupported frame rate {fps}; choose 24, 30, or 60 fps")
             }
+            Self::VideoTimeRangeOutOfBounds {
+                start,
+                end,
+                duration,
+            } => write!(
+                f,
+                "invalid render range {start}..{end}; expected 0 <= start < end <= {duration} seconds"
+            ),
             Self::EmptyFontFamily => f.write_str("font family must not be empty"),
             Self::FontFamilyNotFound(family) => {
                 write!(
@@ -124,6 +137,9 @@ pub struct RenderOptions {
     /// Suppress backend status messages.
     #[serde(skip)]
     pub quiet: bool,
+    /// Optional time range for MP4 output, in seconds.
+    #[serde(skip)]
+    pub video_range: Option<VideoTimeRange>,
     /// Output dimensions.
     pub resolution: RenderResolution,
     /// Output frame rate. Supported values are 24, 30, and 60.
@@ -141,6 +157,7 @@ impl Default for RenderOptions {
         Self {
             overwrite: false,
             quiet: false,
+            video_range: None,
             resolution: RenderResolution::FullHd1080,
             fps: 30,
             background: BACKGROUND,
@@ -148,6 +165,15 @@ impl Default for RenderOptions {
             islands: IslandOptions::default(),
         }
     }
+}
+
+/// Start and exclusive end of a video excerpt on the original score timeline.
+#[derive(Clone, Copy, Debug)]
+pub struct VideoTimeRange {
+    /// Include the frame visible at this timestamp.
+    pub start: f64,
+    /// Stop before any frame starting at this time. Use `None` for the score end.
+    pub end: Option<f64>,
 }
 
 impl RenderOptions {
@@ -389,6 +415,24 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
             )?,
         ),
     };
+    let frame_range = match target {
+        RenderTarget::Video => options
+            .video_range
+            .map(|range| {
+                let duration = score.duration_seconds();
+                let start = range.start;
+                let end = range.end.unwrap_or(duration);
+                frame_range_at_time(score, video.frames, FPS, start, end).ok_or(
+                    RenderError::VideoTimeRangeOutOfBounds {
+                        start,
+                        end,
+                        duration,
+                    },
+                )
+            })
+            .transpose()?,
+        RenderTarget::Preview(_) => None,
+    };
     let directory = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -401,6 +445,7 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
     let staging_file = scratch_path.join(staging_name);
     let mut backend = BackendOptions {
         load_system_fonts: true,
+        frame_range,
         tmp_files_directory: Some(&scratch_path),
         ..Default::default()
     };

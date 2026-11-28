@@ -26,6 +26,8 @@ fn help_and_version_describe_the_render_command() {
     assert!(help.contains("--config"));
     assert!(help.contains("--resolution"));
     assert!(help.contains("--fps"));
+    assert!(help.contains("--start"));
+    assert!(help.contains("--end"));
 
     let version = sandvis().arg("--version").output().unwrap();
     assert!(version.status.success());
@@ -51,6 +53,8 @@ fn usage_errors_exit_two_and_report_on_stderr() {
         &[][..],
         &["render", "score.json"],
         &["preview", "score.json"],
+        &["preview", "score.json", "-o", "out.png", "--start", "0"],
+        &["preview", "score.json", "-o", "out.png", "--end", "1"],
         &["render", "score.json", "-o", "out.mp4", "--at", "0"],
         &["compile", "score.json"],
         &["render", "score.json", "-o", "out.mp4", "-y"],
@@ -69,6 +73,155 @@ fn usage_errors_exit_two_and_report_on_stderr() {
         assert_eq!(result.status.code(), Some(2), "{args:?}");
         assert!(result.stdout.is_empty());
         assert!(!result.stderr.is_empty());
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
+#[ignore = "requires ffmpeg and ffprobe"]
+fn renders_only_the_selected_frames_with_original_score_progress() {
+    use std::{fs, path::Path};
+
+    let directory = tempfile::tempdir().unwrap();
+    let score = directory.path().join("score.json");
+    fs::write(
+        &score,
+        br#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"},{"rhythm":"2"}]}"#,
+    )
+    .unwrap();
+    let render = |name: &str, range: &[&str]| {
+        let output = directory.path().join(format!("{name}.mp4"));
+        let result = sandvis()
+            .arg("render")
+            .arg(&score)
+            .arg("-o")
+            .arg(&output)
+            .args([
+                "--resolution",
+                "1280x720",
+                "--fps",
+                "30",
+                "--show-progress-bar",
+            ])
+            .args(range)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        output
+    };
+    let read_frame = |path: &Path, index| {
+        let filter = format!("select=eq(n\\,{index})");
+        let output = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args([
+                "-vf",
+                &filter,
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout.len(), 1280 * 720);
+        output.stdout
+    };
+    let mean_delta = |actual: &[u8], expected: &[u8]| {
+        actual
+            .iter()
+            .zip(expected)
+            .map(|(&actual, &expected)| f64::from(actual.abs_diff(expected)))
+            .sum::<f64>()
+            / actual.len() as f64
+    };
+
+    let full = render("full", &[]);
+    for (name, args, first, count) in [
+        ("start", &["--start", "0.1"][..], 3, "6"),
+        ("end", &["--end", "0.1"][..], 0, "3"),
+        ("both", &["--start", "0.05", "--end", "0.08"][..], 1, "2"),
+        ("score-end", &["--start", "0.1", "--end", "0.3"][..], 3, "6"),
+    ] {
+        let excerpt = render(name, args);
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-count_frames",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&excerpt)
+            .output()
+            .unwrap();
+        assert!(probe.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&probe.stdout).trim(),
+            count,
+            "{name}"
+        );
+
+        let expected = read_frame(&full, first);
+        let actual = read_frame(&excerpt, 0);
+        let progress = (1280 * 648)..(1280 * 660);
+        assert!(mean_delta(&actual, &expected) < 3.0, "{name}: first frame");
+        assert!(
+            mean_delta(&actual[progress.clone()], &expected[progress]) < 5.0,
+            "{name}: progress"
+        );
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn rejects_invalid_render_times_before_replacing_existing_output() {
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let score = directory.path().join("score.json");
+    let output = directory.path().join("excerpt.mp4");
+    fs::write(
+        &score,
+        br#"{"measures":[{"rhythm":"3","bpm":150,"unit":"1/16"}]}"#,
+    )
+    .unwrap();
+    fs::write(&output, b"original").unwrap();
+    for (start, end) in [
+        ("-1", "0.2"),
+        ("0.2", "0.1"),
+        ("0.1", "0.1"),
+        ("0", "0.31"),
+        ("NaN", "0.1"),
+    ] {
+        let result = sandvis()
+            .arg("render")
+            .arg(&score)
+            .arg("-o")
+            .arg(&output)
+            .args(["--overwrite", "--start", start, "--end", end])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1), "{start}..{end}");
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("invalid render range"));
+        assert_eq!(fs::read(&output).unwrap(), b"original");
     }
 }
 

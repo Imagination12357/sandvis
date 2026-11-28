@@ -13,9 +13,21 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Render a score as a silent MP4.
-    Render(RenderArgs),
+    Render(RenderCommand),
     /// Render one frame of a score as a PNG.
     Preview(PreviewCommand),
+}
+
+#[derive(Args)]
+struct RenderCommand {
+    #[command(flatten)]
+    render: RenderArgs,
+    /// Start time in seconds. Defaults to the start of the score.
+    #[arg(long, allow_negative_numbers = true)]
+    start: Option<f64>,
+    /// Exclusive end time in seconds. Defaults to the end of the score.
+    #[arg(long, allow_negative_numbers = true)]
+    end: Option<f64>,
 }
 
 #[derive(Args)]
@@ -64,10 +76,7 @@ struct RenderArgs {
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
-        Command::Render(command) => run_render(command, None),
-        Command::Preview(command) => run_render(command.render, Some(command.at)),
-    };
+    let result = run_render(Cli::parse().command);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -78,17 +87,33 @@ fn main() -> ExitCode {
 }
 
 #[cfg(not(feature = "render"))]
-fn run_render(_: RenderArgs, _: Option<f64>) -> Result<(), String> {
+fn run_render(_: Command) -> Result<(), String> {
     Err("this build has no renderer. Rebuild SandVis with `--features render`.".to_owned())
 }
 
 #[cfg(feature = "render")]
-fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String> {
+fn run_render(command: Command) -> Result<(), String> {
     use std::fs::File;
     use std::io::{self, Write};
 
     use sandvis::{
-        RenderError, RenderOptions, compile_score, compile_score_yaml, render_preview, render_video,
+        RenderError, RenderOptions, VideoTimeRange, compile_score, compile_score_yaml,
+        render_preview, render_video,
+    };
+
+    enum Output {
+        Video(Option<VideoTimeRange>),
+        Preview(f64),
+    }
+    let (command, output_mode) = match command {
+        Command::Render(RenderCommand { render, start, end }) => {
+            let range = (start.is_some() || end.is_some()).then_some(VideoTimeRange {
+                start: start.unwrap_or(0.0),
+                end,
+            });
+            (render, Output::Video(range))
+        }
+        Command::Preview(PreviewCommand { render, at }) => (render, Output::Preview(at)),
     };
 
     let read_from_stdin = command.input.as_os_str() == "-";
@@ -170,9 +195,12 @@ fn run_render(command: RenderArgs, preview_at: Option<f64>) -> Result<(), String
     .map_err(|error| format!("{source}: {error}"))?;
 
     let output = command.output.display();
-    let result = match preview_at {
-        Some(seconds) => render_preview(&score, &command.output, seconds, options),
-        None => render_video(&score, &command.output, options),
+    let result = match output_mode {
+        Output::Preview(seconds) => render_preview(&score, &command.output, seconds, options),
+        Output::Video(range) => {
+            options.video_range = range;
+            render_video(&score, &command.output, options)
+        }
     };
     result.map_err(|error| {
         if !command.overwrite

@@ -65,8 +65,35 @@ pub(crate) fn frame_index_at_time(
     }
     // Compare rounded frame timestamps just as resolve_time compares score boundaries.
     Some(latest_boundary(frame_count as u128, seconds, |index| {
-        index as f64 / fps as f64
+        frame_timestamp(index as usize, fps)
     }) as usize)
+}
+
+#[cfg(any(test, feature = "render"))]
+fn frame_timestamp(index: usize, fps: usize) -> f64 {
+    index as f64 / fps as f64
+}
+
+#[cfg(any(test, feature = "render"))]
+pub(crate) fn frame_range_at_time(
+    score: &CompiledScore,
+    frame_count: usize,
+    fps: usize,
+    start: f64,
+    end: f64,
+) -> Option<std::ops::Range<usize>> {
+    let duration = score.duration_seconds();
+    if !(start < end && end <= duration) {
+        return None;
+    }
+    let first = frame_index_at_time(score, frame_count, fps, start)?;
+    let stop = if end == duration {
+        frame_count
+    } else {
+        let last = frame_index_at_time(score, frame_count, fps, end)?;
+        last + usize::from(frame_timestamp(last, fps) < end)
+    };
+    Some(first..stop)
 }
 
 #[cfg(any(test, feature = "render"))]
@@ -141,6 +168,37 @@ fn latest_boundary(count: u128, seconds: f64, boundary: impl Fn(u128) -> f64) ->
 mod tests {
     use super::*;
     use crate::compile_score;
+
+    #[test]
+    fn video_time_range_includes_only_frames_that_overlap_the_interval() {
+        let score = compile_score(
+            r#"{"measures":[{"rhythm":"3","bpm":149.99999999999999999,"unit":"1/16"}]}"#,
+        )
+        .unwrap();
+        let fps = 30;
+        let count = frame_count(&score, fps).unwrap();
+        let end = score.duration_seconds();
+        let range = |start, stop| frame_range_at_time(&score, count, fps, start, stop);
+
+        assert_eq!(range(0.05, 0.08), Some(1..3));
+        assert_eq!(range(0.1, 0.2), Some(3..6));
+        assert_eq!(range(0.1, 0.2_f64.next_up()), Some(3..7));
+        assert_eq!(range(0.1_f64.next_down(), 0.1), Some(2..3));
+        assert_eq!(range(0.0, end), Some(0..10));
+        assert_eq!(range(0.1, end), Some(3..10));
+        for (start, stop) in [
+            (-0.1, end),
+            (0.0, -0.1),
+            (0.0, 0.0),
+            (0.2, 0.1),
+            (end, end),
+            (0.0, end.next_up()),
+            (f64::NAN, end),
+            (0.0, f64::INFINITY),
+        ] {
+            assert_eq!(range(start, stop), None, "{start}..{stop}");
+        }
+    }
 
     #[test]
     fn yaml_bpm_uses_the_original_decimal_for_frame_sampling() {
