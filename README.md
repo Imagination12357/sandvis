@@ -24,7 +24,7 @@ Use `--show-tempo` to show the current scene's quarter-note tempo and `--show-un
 sandvis render score.yaml --start 12 --end 18 -o clip.mp4
 ```
 
-Enter times in seconds. Omit `--start` to start at 0 or `--end` to finish at the end of the score. The excerpt includes the frame visible at the start and stops before any frame that starts at or after the end. The progress bar and scene state follow the original score timeline.
+Enter times in seconds. Omit `--start` to start at 0. The excerpt includes the frame visible at the start. An end time before the score's duration excludes frames starting at or after that time. Omit `--end` or set it to the score's duration in seconds to include the actual last frame, even if that frame starts at the rounded duration. The progress bar and scene state follow the original score timeline.
 
 ### YAML scores
 
