@@ -14,8 +14,9 @@ pub use compiler::{
 pub use layout::{CanvasRect, LayoutError, SceneLayout, Viewport, resolve_layout};
 #[cfg(feature = "render")]
 pub use render::{
-    IslandOptions, ProgressBarOptions, RenderError, RenderOptions, RenderResolution, RgbColor,
-    SandwichOptions, TempoUnitOptions, TitleOptions, VideoTimeRange, render_preview, render_video,
+    IslandOptions, PaddingOptions, ProgressBarOptions, RenderError, RenderOptions,
+    RenderResolution, RgbColor, SandwichOptions, TempoUnitOptions, TitleOptions, VideoTimeRange,
+    render_preview, render_video,
 };
 pub use rhythm::Node;
 pub use time::{ActiveFrame, resolve_time};

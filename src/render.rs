@@ -33,13 +33,12 @@ const ACTIVE_FILL: RgbColor = RgbColor([0xf2, 0xc7, 0x63]);
 const INACTIVE_FILL: RgbColor = RgbColor([0x34, 0x44, 0x5a]);
 const TITLE_COLOR: RgbColor = RgbColor([0xf5, 0xf6, 0xf7]);
 const TITLE_HEIGHT: u32 = 40;
-const TITLE_GAP: u32 = 16;
-const CANVAS_MARGIN: u32 = 64;
-const PROGRESS_BOTTOM_MARGIN: u32 = 60;
+const TITLE_BOTTOM_PADDING: u32 = 16;
+const CANVAS_PADDING: u32 = 64;
 const PROGRESS_HEIGHT: u32 = 12;
-const PROGRESS_GAP: u32 = 28;
+const PROGRESS_TOP_PADDING: u32 = 28;
 const TEMPO_UNIT_HEIGHT: u32 = 32;
-const TEMPO_UNIT_GAP: u32 = 16;
+const TEMPO_UNIT_TOP_PADDING: u32 = 16;
 const DEFAULT_DECORATION_FONT: &str = "Arial, sans-serif";
 const TEMPO_UNIT_FONT_SIZE: u32 = 22;
 const TITLE_CACHE_KEY: u64 = u64::MAX;
@@ -68,6 +67,7 @@ pub enum RenderError {
     FrameLimit {
         maximum: usize,
     },
+    InvalidIslandLayout(&'static str),
     Layout {
         scene_id: SceneId,
         source: LayoutError,
@@ -102,6 +102,12 @@ impl fmt::Display for RenderError {
             }
             Self::FrameLimit { maximum } => {
                 write!(f, "video exceeds {maximum} frames")
+            }
+            Self::InvalidIslandLayout(area) => {
+                write!(
+                    f,
+                    "{area} content does not fit with the configured padding and heights"
+                )
             }
             Self::PreviewTimeOutOfRange { seconds, duration } => {
                 write!(
@@ -148,6 +154,9 @@ pub struct RenderOptions {
     pub background: RgbColor,
     /// Installed font family for the title, tile numbers, and tempo and unit text.
     pub font_family: Option<String>,
+    /// Padding measured inward from the edges of the video.
+    #[serde(deserialize_with = "deserialize_canvas_padding")]
+    pub canvas: PaddingOptions,
     /// Appearance options for the islands drawn in each frame.
     pub islands: IslandOptions,
 }
@@ -162,6 +171,7 @@ impl Default for RenderOptions {
             fps: 30,
             background: BACKGROUND,
             font_family: None,
+            canvas: PaddingOptions::default(),
             islands: IslandOptions::default(),
         }
     }
@@ -236,6 +246,31 @@ impl RgbColor {
     }
 }
 
+/// Optional padding in pixels. Each side takes precedence over the all-sides value.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct PaddingOptions {
+    pub padding: Option<u32>,
+    pub padding_top: Option<u32>,
+    pub padding_bottom: Option<u32>,
+    pub padding_left: Option<u32>,
+    pub padding_right: Option<u32>,
+}
+
+fn deserialize_canvas_padding<'de, D>(deserializer: D) -> Result<PaddingOptions, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Canvas {
+        #[serde(flatten)]
+        padding: PaddingOptions,
+    }
+
+    Canvas::deserialize(deserializer).map(|canvas| canvas.padding)
+}
+
 /// Controls the appearance of each island in the video.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -254,6 +289,10 @@ pub struct TitleOptions {
     pub show: bool,
     /// Color of the title text.
     pub text_color: RgbColor,
+    /// Content height in pixels before padding.
+    pub height: u32,
+    #[serde(flatten)]
+    pub padding: PaddingOptions,
 }
 
 impl Default for TitleOptions {
@@ -261,18 +300,35 @@ impl Default for TitleOptions {
         Self {
             show: true,
             text_color: TITLE_COLOR,
+            height: TITLE_HEIGHT,
+            padding: PaddingOptions::default(),
         }
     }
 }
 
 /// Options for the current scene's tempo and unit row.
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TempoUnitOptions {
     /// Show the tempo in quarter notes per minute.
     pub show_tempo: bool,
     /// Show the length of one tile unit as a fraction of a whole note.
     pub show_unit: bool,
+    /// Content height in pixels before padding.
+    pub height: u32,
+    #[serde(flatten)]
+    pub padding: PaddingOptions,
+}
+
+impl Default for TempoUnitOptions {
+    fn default() -> Self {
+        Self {
+            show_tempo: false,
+            show_unit: false,
+            height: TEMPO_UNIT_HEIGHT,
+            padding: PaddingOptions::default(),
+        }
+    }
 }
 
 /// Options for the overall score progress bar.
@@ -285,6 +341,10 @@ pub struct ProgressBarOptions {
     pub fill_color: RgbColor,
     /// Color of the track behind the fill.
     pub track_color: RgbColor,
+    /// Content height in pixels before padding.
+    pub height: u32,
+    #[serde(flatten)]
+    pub padding: PaddingOptions,
 }
 
 impl Default for ProgressBarOptions {
@@ -293,6 +353,8 @@ impl Default for ProgressBarOptions {
             show: false,
             fill_color: ACTIVE_FILL,
             track_color: INACTIVE_FILL,
+            height: PROGRESS_HEIGHT,
+            padding: PaddingOptions::default(),
         }
     }
 }
@@ -307,6 +369,8 @@ pub struct SandwichOptions {
     pub inactive_fill: RgbColor,
     pub active_text: RgbColor,
     pub inactive_text: RgbColor,
+    #[serde(flatten)]
+    pub padding: PaddingOptions,
 }
 
 impl Default for SandwichOptions {
@@ -317,6 +381,7 @@ impl Default for SandwichOptions {
             inactive_fill: INACTIVE_FILL,
             active_text: BACKGROUND,
             inactive_text: RgbColor([0xf5, 0xf6, 0xf7]),
+            padding: PaddingOptions::default(),
         }
     }
 }
@@ -483,6 +548,78 @@ fn render_preset<const WIDTH: u32, const HEIGHT: u32, const FPS: usize>(
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Padding {
+    top: u32,
+    bottom: u32,
+    left: u32,
+    right: u32,
+}
+
+impl PaddingOptions {
+    fn resolve(self, defaults: Padding) -> Padding {
+        let edge = |side: Option<u32>, default| side.or(self.padding).unwrap_or(default);
+        Padding {
+            top: edge(self.padding_top, defaults.top),
+            bottom: edge(self.padding_bottom, defaults.bottom),
+            left: edge(self.padding_left, defaults.left),
+            right: edge(self.padding_right, defaults.right),
+        }
+    }
+}
+
+impl Padding {
+    fn inset(self, rect: Viewport) -> Option<Viewport> {
+        let width = rect.width.checked_sub(self.left)?.checked_sub(self.right)?;
+        let height = rect
+            .height
+            .checked_sub(self.top)?
+            .checked_sub(self.bottom)?;
+        (width > 0 && height > 0).then(|| Viewport {
+            x: rect.x + self.left,
+            y: rect.y + self.top,
+            width,
+            height,
+        })
+    }
+}
+
+enum VerticalEdge {
+    Top,
+    Bottom,
+}
+
+fn take_island(
+    column: &mut Viewport,
+    height: u32,
+    padding: Padding,
+    edge: VerticalEdge,
+    name: &'static str,
+) -> Result<Viewport, RenderError> {
+    let invalid = || RenderError::InvalidIslandLayout(name);
+    let occupied = height
+        .checked_add(padding.top)
+        .and_then(|height| height.checked_add(padding.bottom))
+        .ok_or_else(invalid)?;
+    let remaining = column.height.checked_sub(occupied).ok_or_else(invalid)?;
+    let y = match edge {
+        VerticalEdge::Top => column.y,
+        VerticalEdge::Bottom => column.y + remaining,
+    };
+    let rect = padding
+        .inset(Viewport {
+            y,
+            height: occupied,
+            ..*column
+        })
+        .ok_or_else(invalid)?;
+    if matches!(edge, VerticalEdge::Top) {
+        column.y += occupied;
+    }
+    column.height = remaining;
+    Ok(rect)
+}
+
 struct IslandLayout {
     title: Option<Viewport>,
     sandwich: Viewport,
@@ -491,41 +628,83 @@ struct IslandLayout {
 }
 
 impl IslandLayout {
-    fn resolve(width: u32, height: u32, show_title: bool, options: IslandOptions) -> Self {
-        let column = Viewport {
-            x: CANVAS_MARGIN,
-            y: CANVAS_MARGIN,
-            width: width - 2 * CANVAS_MARGIN,
-            height: 0,
-        };
-        let title = show_title.then_some(Viewport {
-            height: TITLE_HEIGHT,
-            ..column
-        });
-        let progress_bar = options.progress_bar.show.then(|| Viewport {
-            y: height - PROGRESS_BOTTOM_MARGIN - PROGRESS_HEIGHT,
-            height: PROGRESS_HEIGHT,
-            ..column
-        });
-        let top = title.map_or(CANVAS_MARGIN, |rect| rect.y + rect.height + TITLE_GAP);
-        let bottom = progress_bar.map_or(height - CANVAS_MARGIN, |rect| rect.y - PROGRESS_GAP);
-        let tempo_unit =
-            (options.tempo_unit.show_tempo || options.tempo_unit.show_unit).then(|| Viewport {
-                y: bottom - TEMPO_UNIT_HEIGHT,
-                height: TEMPO_UNIT_HEIGHT,
-                ..column
-            });
-        let bottom = tempo_unit.map_or(bottom, |rect| rect.y - TEMPO_UNIT_GAP);
-        Self {
+    fn resolve(
+        width: u32,
+        height: u32,
+        show_title: bool,
+        canvas: PaddingOptions,
+        options: IslandOptions,
+    ) -> Result<Self, RenderError> {
+        let mut column = canvas
+            .resolve(Padding {
+                top: CANVAS_PADDING,
+                bottom: CANVAS_PADDING,
+                left: CANVAS_PADDING,
+                right: CANVAS_PADDING,
+            })
+            .inset(Viewport {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            })
+            .ok_or(RenderError::InvalidIslandLayout("canvas"))?;
+        let title = show_title
+            .then(|| {
+                take_island(
+                    &mut column,
+                    options.title.height,
+                    options.title.padding.resolve(Padding {
+                        bottom: TITLE_BOTTOM_PADDING,
+                        ..Padding::default()
+                    }),
+                    VerticalEdge::Top,
+                    "title",
+                )
+            })
+            .transpose()?;
+        let progress_bar = options
+            .progress_bar
+            .show
+            .then(|| {
+                take_island(
+                    &mut column,
+                    options.progress_bar.height,
+                    options.progress_bar.padding.resolve(Padding {
+                        top: PROGRESS_TOP_PADDING,
+                        ..Padding::default()
+                    }),
+                    VerticalEdge::Bottom,
+                    "progress bar",
+                )
+            })
+            .transpose()?;
+        let tempo_unit = (options.tempo_unit.show_tempo || options.tempo_unit.show_unit)
+            .then(|| {
+                take_island(
+                    &mut column,
+                    options.tempo_unit.height,
+                    options.tempo_unit.padding.resolve(Padding {
+                        top: TEMPO_UNIT_TOP_PADDING,
+                        ..Padding::default()
+                    }),
+                    VerticalEdge::Bottom,
+                    "tempo and unit",
+                )
+            })
+            .transpose()?;
+        let sandwich = options
+            .sandwich
+            .padding
+            .resolve(Padding::default())
+            .inset(column)
+            .ok_or(RenderError::InvalidIslandLayout("sandwich"))?;
+        Ok(Self {
             title,
             tempo_unit,
             progress_bar,
-            sandwich: Viewport {
-                y: top,
-                height: bottom - top,
-                ..column
-            },
-        }
+            sandwich,
+        })
     }
 }
 
@@ -555,7 +734,13 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             .title()
             .map(str::trim)
             .filter(|title| options.islands.title.show && !title.is_empty());
-        let island_layout = IslandLayout::resolve(WIDTH, HEIGHT, title.is_some(), options.islands);
+        let island_layout = IslandLayout::resolve(
+            WIDTH,
+            HEIGHT,
+            title.is_some(),
+            options.canvas,
+            options.islands,
+        )?;
         let family = options.configured_font_family();
         if family == Some("") {
             return Err(RenderError::EmptyFontFamily);
@@ -702,10 +887,11 @@ fn draw_title(
 ) -> Svgr<'static> {
     let label = Svgr::from(title.split_whitespace().collect::<Vec<_>>().join(" "));
     let center = rect.width / 2;
+    let baseline = f64::from(rect.height) * 0.5 + 12.0;
     let mut title = svgr!(
         <g>
             <svg x={rect.x} y={rect.y} width={rect.width} height={rect.height} overflow="hidden">
-                <text x={center} y="32" font-size="32" font-family={decoration_font}
+                <text x={center} y={baseline} font-size="32" font-family={decoration_font}
                     text-anchor="middle" fill={text_color.svg()}>{label}</text>
             </svg>
         </g>
@@ -763,7 +949,7 @@ fn draw_tempo_unit(
     let scale = (f64::from(rect.width) / f64::from(bounds.width()).max(1.0)).min(1.0);
     let x = (f64::from(rect.width) - f64::from(bounds.width()) * scale) * 0.5
         - f64::from(bounds.x()) * scale;
-    let y = f64::from(rect.height) * (1.0 - scale) * 0.5;
+    let y = (f64::from(rect.height) - f64::from(TEMPO_UNIT_HEIGHT) * scale) * 0.5;
     let transform = SvgAttributeValue::Transform(Transform::new(scale, 0.0, 0.0, scale, x, y));
     svgr!(
         <svg x={rect.x} y={rect.y} width={rect.width} height={rect.height} overflow="hidden">
@@ -864,17 +1050,66 @@ mod tests {
     type TestVideo<'a> = ScoreVideo<'a, WIDTH, HEIGHT, FPS>;
 
     #[test]
-    fn island_layout_preserves_title_and_progress_bar_positions() {
+    fn padding_overrides_each_edge_and_adjacent_visible_padding_adds_up() {
+        let options: RenderOptions = serde_json::from_str(
+            r#"{
+                "canvas": {"padding-bottom": 48, "padding": 64, "padding-left": 20},
+                "islands": {
+                    "title": {"padding": 0, "padding-bottom": 16, "height": 40},
+                    "sandwich": {"padding-top": 8},
+                    "tempo_unit": {"padding": 4000},
+                    "progress_bar": {"show": true, "padding": 0, "height": 10}
+                }
+            }"#,
+        )
+        .unwrap();
+        let layout =
+            IslandLayout::resolve(1280, 720, true, options.canvas, options.islands).unwrap();
+        assert_eq!(layout.title.unwrap().x, 20);
+        assert_eq!(layout.title.unwrap().y, 64);
+        assert_eq!(layout.sandwich.y, 128);
+        assert!(layout.tempo_unit.is_none());
+        let bar = layout.progress_bar.unwrap();
+        assert_eq!((bar.y, bar.width, bar.height), (662, 1196, 10));
+        assert_eq!(layout.sandwich.y + layout.sandwich.height, bar.y);
+        assert!(serde_json::from_str::<RenderOptions>(
+            r#"{"islands":{"title":{"padding-botton":16}}}"#,
+        ).is_err());
+    }
+
+    #[test]
+    fn invalid_padding_or_heights_report_the_affected_area() {
+        for (settings, area) in [
+            (r#"{"canvas":{"padding":4294967295}}"#, "canvas"),
+            (r#"{"islands":{"title":{"height":0}}}"#, "title"),
+            (r#"{"islands":{"title":{"height":4294967295}}}"#, "title"),
+            (r#"{"islands":{"title":{"height":576}}}"#, "sandwich"),
+        ] {
+            let options: RenderOptions = serde_json::from_str(settings).unwrap();
+            assert!(matches!(
+                IslandLayout::resolve(1280, 720, true, options.canvas, options.islands),
+                Err(RenderError::InvalidIslandLayout(name)) if name == area
+            ));
+        }
+        assert!(
+            serde_json::from_str::<RenderOptions>(r#"{"canvas":{"padding-botton":16}}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn island_layout_uses_default_padding() {
         for (width, height) in [(1280, 720), (1920, 1080)] {
             for (title, progress, top, bottom) in [
                 (false, false, 64, 64),
                 (true, false, 120, 64),
-                (false, true, 64, 100),
-                (true, true, 120, 100),
+                (false, true, 64, 104),
+                (true, true, 120, 104),
             ] {
                 let mut options = IslandOptions::default();
                 options.progress_bar.show = progress;
-                let layout = IslandLayout::resolve(width, height, title, options);
+                let layout =
+                    IslandLayout::resolve(width, height, title, PaddingOptions::default(), options)
+                        .unwrap();
                 assert_eq!(
                     layout.sandwich,
                     Viewport {
@@ -897,7 +1132,7 @@ mod tests {
                     layout.progress_bar,
                     progress.then_some(Viewport {
                         x: 64,
-                        y: height - 72,
+                        y: height - 76,
                         width: width - 128,
                         height: 12,
                     })
@@ -918,9 +1153,17 @@ mod tests {
                     options.tempo_unit = TempoUnitOptions {
                         show_tempo,
                         show_unit,
+                        ..TempoUnitOptions::default()
                     };
-                    let layout = IslandLayout::resolve(width, height, true, options);
-                    let bottom = height - if progress { 100 } else { 64 };
+                    let layout = IslandLayout::resolve(
+                        width,
+                        height,
+                        true,
+                        PaddingOptions::default(),
+                        options,
+                    )
+                    .unwrap();
+                    let bottom = height - if progress { 104 } else { 64 };
                     let shown = show_tempo || show_unit;
                     assert_eq!(
                         layout.tempo_unit,
@@ -1037,6 +1280,7 @@ mod tests {
             options.islands.tempo_unit = TempoUnitOptions {
                 show_tempo,
                 show_unit,
+                ..TempoUnitOptions::default()
             };
             let video = TestVideo::prepare(&score, &options).unwrap();
             let mut cache = SvgrCache::new(20);
@@ -1148,10 +1392,10 @@ mod tests {
         assert_eq!(cached_pixels.static_cache_len(), 1);
         assert_ne!(first.pixel(80, 1010), repeated.pixel(80, 1010));
         let without_bar = draw(&hidden, 9, &mut SvgrCache::new(20), &fonts);
-        assert_eq!(repeated.pixel(80, 1004), repeated.pixel(0, 0));
-        assert_ne!(without_bar.pixel(80, 1004), without_bar.pixel(0, 0));
-        assert_ne!(repeated.pixel(80, 1018), repeated.pixel(0, 0));
-        assert_eq!(without_bar.pixel(80, 1018), without_bar.pixel(0, 0));
+        assert_eq!(repeated.pixel(80, 1000), repeated.pixel(0, 0));
+        assert_ne!(without_bar.pixel(80, 1000), without_bar.pixel(0, 0));
+        assert_ne!(repeated.pixel(80, 1015), repeated.pixel(0, 0));
+        assert_eq!(repeated.pixel(80, 1016), repeated.pixel(0, 0));
 
         for index in [0, 3, 6, 9].into_iter().chain((18..48).step_by(3)) {
             let actual = draw(&visible, index, &mut cached_pixels, &fonts);

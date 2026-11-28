@@ -180,7 +180,7 @@ fn renders_only_the_selected_frames_with_original_score_progress() {
 
         let expected = read_frame(&full, first);
         let actual = read_frame(&excerpt, 0);
-        let progress = (1280 * 648)..(1280 * 660);
+        let progress = (1280 * 644)..(1280 * 656);
         assert!(mean_delta(&actual, &expected) < 3.0, "{name}: first frame");
         assert!(
             mean_delta(&actual[progress.clone()], &expected[progress]) < 5.0,
@@ -437,7 +437,11 @@ fn previews_yaml_files_and_yaml_on_stdin_with_yaml_settings() {
         "measures:\n  - rhythm: '3'\n    bpm: 150\n    unit: 1/16\n",
     )
     .unwrap();
-    fs::write(&config, "resolution: 1280x720\nbackground: '#2020a0'\nislands:\n  tempo_unit:\n    show_tempo: true\n").unwrap();
+    fs::write(
+        &config,
+        "resolution: 1280x720\nbackground: '#2020a0'\ncanvas:\n  padding: 32\n  padding-top: 0\nislands:\n  tempo_unit:\n    show_tempo: true\n    padding-top: 8\n    height: 36\n",
+    )
+    .unwrap();
     let file = sandvis()
         .arg("preview")
         .arg(&score)
@@ -501,6 +505,7 @@ fn render_config_requires_objects_at_each_options_path() {
 
     for (json, error) in [
         ("[]", "render config must be a JSON object"),
+        (r#"{"canvas":[]}"#, "canvas must be a JSON object"),
         (r#"{"islands":[]}"#, "islands must be a JSON object"),
         (
             r#"{"islands":{"title":[false]}}"#,

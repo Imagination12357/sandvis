@@ -246,6 +246,9 @@ fn parse_render_config(config: &str, yaml: bool) -> Result<sandvis::RenderOption
     if !value.is_object() {
         return Err(format!("render config must be {mapping}"));
     }
+    if value.get("canvas").is_some_and(|value| !value.is_object()) {
+        return Err(format!("canvas must be {mapping}"));
+    }
     if let Some(islands) = value.get("islands") {
         let islands = islands
             .as_object()

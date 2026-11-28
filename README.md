@@ -94,10 +94,20 @@ Quote colors in YAML so that `#` stays part of the value.
 ```yaml
 resolution: 1280x720
 background: "#101722"
+canvas:
+  padding: 64
+  padding-bottom: 48
 islands:
+  sandwich:
+    padding-top: 8
   progress_bar:
     show: true
+    height: 10
 ```
+
+The canvas and each island accept `padding`, `padding-top`, `padding-right`, `padding-bottom`, and `padding-left` in pixels. Each side uses its own setting first, then `padding`, then its default. Use `0` to remove padding. The canvas defaults to 64 pixels on each side. The title defaults to 16 pixels of bottom padding, Tempo–Unit to 16 pixels of top padding, and the progress bar to 28 pixels of top padding. All other island sides default to zero.
+
+Adjacent islands add their facing padding values. Hidden islands take up no space. The title, Tempo–Unit, and progress bar accept a content `height` in pixels before padding. Their defaults are 40, 32, and 12 pixels respectively. The sandwich uses the remaining space. Very short content heights can clip text.
 
 Set `islands.tempo_unit.show_tempo` and `islands.tempo_unit.show_unit` independently. Both default to `false`. The CLI flags `--show-tempo` and `--show-unit` enable their corresponding fields even if the config file sets them to `false`.
 
