@@ -33,6 +33,7 @@ const ACTIVE_FILL: RgbColor = RgbColor([0xf2, 0xc7, 0x63]);
 const INACTIVE_FILL: RgbColor = RgbColor([0x34, 0x44, 0x5a]);
 const TITLE_COLOR: RgbColor = RgbColor([0xf5, 0xf6, 0xf7]);
 const TITLE_HEIGHT: u32 = 40;
+const TITLE_FONT_SIZE: u32 = 32;
 const TITLE_BOTTOM_PADDING: u32 = 16;
 const CANVAS_PADDING: u32 = 64;
 const PROGRESS_HEIGHT: u32 = 12;
@@ -68,6 +69,7 @@ pub enum RenderError {
         maximum: usize,
     },
     InvalidIslandLayout(&'static str),
+    ZeroFontSize(&'static str),
     Layout {
         scene_id: SceneId,
         source: LayoutError,
@@ -109,6 +111,7 @@ impl fmt::Display for RenderError {
                     "{area} content does not fit with the configured padding and heights"
                 )
             }
+            Self::ZeroFontSize(key) => write!(f, "{key} must be greater than zero"),
             Self::PreviewTimeOutOfRange { seconds, duration } => {
                 write!(
                     f,
@@ -248,7 +251,7 @@ impl RgbColor {
 
 /// Optional padding in pixels. Each side takes precedence over the all-sides value.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
+#[serde(default)]
 pub struct PaddingOptions {
     pub padding: Option<u32>,
     pub padding_top: Option<u32>,
@@ -289,6 +292,8 @@ pub struct TitleOptions {
     pub show: bool,
     /// Color of the title text.
     pub text_color: RgbColor,
+    /// Title font size in pixels.
+    pub font_size: u32,
     /// Content height in pixels before padding.
     pub height: u32,
     #[serde(flatten)]
@@ -300,6 +305,7 @@ impl Default for TitleOptions {
         Self {
             show: true,
             text_color: TITLE_COLOR,
+            font_size: TITLE_FONT_SIZE,
             height: TITLE_HEIGHT,
             padding: PaddingOptions::default(),
         }
@@ -314,6 +320,10 @@ pub struct TempoUnitOptions {
     pub show_tempo: bool,
     /// Show the length of one tile unit as a fraction of a whole note.
     pub show_unit: bool,
+    /// Font size in pixels before fitting the row to its width.
+    pub font_size: u32,
+    /// Shared color of the text and the vector quarter note.
+    pub text_color: RgbColor,
     /// Content height in pixels before padding.
     pub height: u32,
     #[serde(flatten)]
@@ -325,6 +335,8 @@ impl Default for TempoUnitOptions {
         Self {
             show_tempo: false,
             show_unit: false,
+            font_size: TEMPO_UNIT_FONT_SIZE,
+            text_color: TITLE_COLOR,
             height: TEMPO_UNIT_HEIGHT,
             padding: PaddingOptions::default(),
         }
@@ -369,6 +381,12 @@ pub struct SandwichOptions {
     pub inactive_fill: RgbColor,
     pub active_text: RgbColor,
     pub inactive_text: RgbColor,
+    /// Maximum tile label font size in pixels before fitting to the tile.
+    pub max_label_font_size: u32,
+    /// Maximum tile border width in pixels. Zero hides the border.
+    pub max_border_width: u32,
+    /// Color of the borders around tiles.
+    pub border_color: RgbColor,
     #[serde(flatten)]
     pub padding: PaddingOptions,
 }
@@ -381,6 +399,9 @@ impl Default for SandwichOptions {
             inactive_fill: INACTIVE_FILL,
             active_text: BACKGROUND,
             inactive_text: RgbColor([0xf5, 0xf6, 0xf7]),
+            max_label_font_size: 24,
+            max_border_width: 2,
+            border_color: BACKGROUND,
             padding: PaddingOptions::default(),
         }
     }
@@ -724,6 +745,21 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
     const MAX_CACHED_STATES: usize = STATIC_CACHE_BYTES / (WIDTH as usize * HEIGHT as usize * 4);
 
     fn prepare(score: &'a CompiledScore, options: &RenderOptions) -> Result<Self, RenderError> {
+        for (size, key) in [
+            (options.islands.title.font_size, "islands.title.font_size"),
+            (
+                options.islands.tempo_unit.font_size,
+                "islands.tempo_unit.font_size",
+            ),
+            (
+                options.islands.sandwich.max_label_font_size,
+                "islands.sandwich.max_label_font_size",
+            ),
+        ] {
+            if size == 0 {
+                return Err(RenderError::ZeroFontSize(key));
+            }
+        }
         let max_frames = FPS * MAX_DURATION_SECONDS;
         let frames = frame_count(score, FPS)
             .filter(|&frames| (1..=max_frames).contains(&frames))
@@ -789,12 +825,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
         let title = title
             .zip(island_layout.title)
             .map_or_else(Svgr::empty, |(title, rect)| {
-                draw_title(
-                    title,
-                    rect,
-                    options.islands.title.text_color,
-                    decoration_font,
-                )
+                draw_title(title, rect, options.islands.title, decoration_font)
             });
         let tempo_units = island_layout
             .tempo_unit
@@ -882,17 +913,17 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
 fn draw_title(
     title: &str,
     rect: Viewport,
-    text_color: RgbColor,
+    options: TitleOptions,
     decoration_font: &'static str,
 ) -> Svgr<'static> {
     let label = Svgr::from(title.split_whitespace().collect::<Vec<_>>().join(" "));
     let center = rect.width / 2;
-    let baseline = f64::from(rect.height) * 0.5 + 12.0;
+    let baseline = f64::from(rect.height) * 0.5 + f64::from(options.font_size) * 0.375;
     let mut title = svgr!(
         <g>
             <svg x={rect.x} y={rect.y} width={rect.width} height={rect.height} overflow="hidden">
-                <text x={center} y={baseline} font-size="32" font-family={decoration_font}
-                    text-anchor="middle" fill={text_color.svg()}>{label}</text>
+                <text x={center} y={baseline} font-size={options.font_size} font-family={decoration_font}
+                    text-anchor="middle" fill={options.text_color.svg()}>{label}</text>
             </svg>
         </g>
     );
@@ -919,7 +950,7 @@ fn draw_tempo_unit(
         (false, false) => return Svgr::empty(),
     };
     let label = Svgr::from(label);
-    let color = TITLE_COLOR.svg();
+    let color = options.text_color.svg();
     let (note, text_x) = if options.show_tempo {
         let note = svgr!(
             <ellipse cx="5" cy="22" rx="5" ry="3" fill={color.clone()} />
@@ -946,7 +977,8 @@ fn draw_tempo_unit(
     };
     // Measure the composed vector note and shaped text together for visual centering.
     let bounds = tree.root().abs_stroke_bounding_box();
-    let scale = (f64::from(rect.width) / f64::from(bounds.width()).max(1.0)).min(1.0);
+    let requested_scale = f64::from(options.font_size) / f64::from(TEMPO_UNIT_FONT_SIZE);
+    let scale = (f64::from(rect.width) / f64::from(bounds.width()).max(1.0)).min(requested_scale);
     let x = (f64::from(rect.width) - f64::from(bounds.width()) * scale) * 0.5
         - f64::from(bounds.x()) * scale;
     let y = (f64::from(rect.height) - f64::from(TEMPO_UNIT_HEIGHT) * scale) * 0.5;
@@ -976,11 +1008,11 @@ fn draw_sandwich(
             };
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
-            let stroke = (0.25 * width.min(height)).min(2.0);
+            let stroke = (0.25 * width.min(height)).min(f64::from(options.max_border_width));
             let mut text = Svgr::empty();
             if options.show_tile_labels {
                 let label = rect.label_units.to_string();
-                let font_size = 24.0_f64
+                let font_size = f64::from(options.max_label_font_size)
                     .min(height * 0.55)
                     .min(width / (label.len() as f64 + 1.0));
                 if font_size >= 10.0 {
@@ -995,7 +1027,7 @@ fn draw_sandwich(
             }
             svgr!(
                 <rect x={rect.left} y={rect.top} width={width} height={height}
-                    fill={fill.svg()} stroke={BACKGROUND.svg()} stroke-width={stroke} />
+                    fill={fill.svg()} stroke={options.border_color.svg()} stroke-width={stroke} />
                 {text}
             )
         })
@@ -1053,10 +1085,10 @@ mod tests {
     fn padding_overrides_each_edge_and_adjacent_visible_padding_adds_up() {
         let options: RenderOptions = serde_json::from_str(
             r#"{
-                "canvas": {"padding-bottom": 48, "padding": 64, "padding-left": 20},
+                "canvas": {"padding_bottom": 48, "padding": 64, "padding_left": 20},
                 "islands": {
-                    "title": {"padding": 0, "padding-bottom": 16, "height": 40},
-                    "sandwich": {"padding-top": 8},
+                    "title": {"padding": 0, "padding_bottom": 16, "height": 40},
+                    "sandwich": {"padding_top": 8},
                     "tempo_unit": {"padding": 4000},
                     "progress_bar": {"show": true, "padding": 0, "height": 10}
                 }
@@ -1073,7 +1105,7 @@ mod tests {
         assert_eq!((bar.y, bar.width, bar.height), (662, 1196, 10));
         assert_eq!(layout.sandwich.y + layout.sandwich.height, bar.y);
         assert!(serde_json::from_str::<RenderOptions>(
-            r#"{"islands":{"title":{"padding-botton":16}}}"#,
+            r#"{"islands":{"title":{"padding-bottom":16}}}"#,
         ).is_err());
     }
 
@@ -1092,7 +1124,7 @@ mod tests {
             ));
         }
         assert!(
-            serde_json::from_str::<RenderOptions>(r#"{"canvas":{"padding-botton":16}}"#).is_err()
+            serde_json::from_str::<RenderOptions>(r#"{"canvas":{"padding-bottom":16}}"#).is_err()
         );
     }
 
@@ -1264,6 +1296,82 @@ mod tests {
         let track = frame.pixel(1840, 1014).unwrap();
         assert_eq!([fill.red(), fill.green(), fill.blue()], [0, 255, 0]);
         assert_eq!([track.red(), track.green(), track.blue()], [0, 0, 255]);
+    }
+
+    #[test]
+    fn renders_configured_font_sizes_and_tile_borders() {
+        let score = crate::compile_score(
+            r#"{"title":"SandVis","measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#,
+        )
+        .unwrap();
+        let mut fonts = usvgr::fontdb::Database::new();
+        fonts.load_system_fonts();
+        let render = |size, border, side_padding| {
+            let settings = format!(
+                r##"{{"islands":{{
+                    "title":{{"font_size":{},"text_color":"#ff0000"}},
+                    "tempo_unit":{{"show_tempo":true,"font_size":{},"text_color":"#00ff00"}},
+                    "sandwich":{{"max_label_font_size":{},"active_text":"#0000ff",
+                        "max_border_width":{},"border_color":"#ff00ff",
+                        "padding_left":{side_padding},"padding_right":{side_padding}}}
+                }}}}"##,
+                16 * size,
+                11 * size,
+                12 * size,
+                border
+            );
+            let options = serde_json::from_str(&settings).unwrap();
+            let video = TestVideo::prepare(&score, &options).unwrap();
+            draw(&video, 0, &mut SvgrCache::new(20), &fonts)
+        };
+        let small = render(1, 0, 0);
+        let large = render(2, 6, 0);
+        for channel in 0..3 {
+            let count = |frame: &Pixmap| {
+                frame
+                    .pixels()
+                    .iter()
+                    .filter(|pixel| {
+                        let rgb = [pixel.red(), pixel.green(), pixel.blue()];
+                        rgb[channel] > 100
+                            && rgb[(channel + 1) % 3] < 90
+                            && rgb[(channel + 2) % 3] < 90
+                    })
+                    .count()
+            };
+            assert!(count(&small) > 0, "missing color channel {channel}");
+            assert!(count(&large) > count(&small));
+        }
+        let border_pixel = |frame: &Pixmap| {
+            let pixel = frame.pixel(66, 400).unwrap();
+            (pixel.red(), pixel.green(), pixel.blue())
+        };
+        assert_eq!(border_pixel(&large), (255, 0, 255));
+        assert_eq!(border_pixel(&small), (242, 199, 99));
+
+        // A tile 32 pixels wide can use at most an 8-pixel border.
+        let narrow = render(2, 20, 880);
+        let narrow_with_exact_limit = render(2, 8, 880);
+        assert!(narrow.pixels() == narrow_with_exact_limit.pixels());
+    }
+
+    #[test]
+    fn zero_font_sizes_are_rejected() {
+        let score =
+            crate::compile_score(r#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#)
+                .unwrap();
+        for (island, key) in [
+            ("title", "font_size"),
+            ("tempo_unit", "font_size"),
+            ("sandwich", "max_label_font_size"),
+        ] {
+            let settings = format!(r#"{{"islands":{{"{island}":{{"{key}":0}}}}}}"#);
+            let options = serde_json::from_str(&settings).unwrap();
+            assert!(matches!(
+                TestVideo::prepare(&score, &options),
+                Err(RenderError::ZeroFontSize(path)) if path == format!("islands.{island}.{key}")
+            ));
+        }
     }
 
     #[test]

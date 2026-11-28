@@ -65,11 +65,14 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
   "islands": {
     "title": {
       "show": true,
-      "text_color": "#f5f6f7"
+      "text_color": "#f5f6f7",
+      "font_size": 32
     },
     "tempo_unit": {
       "show_tempo": false,
-      "show_unit": false
+      "show_unit": false,
+      "text_color": "#f5f6f7",
+      "font_size": 22
     },
     "progress_bar": {
       "show": false,
@@ -81,7 +84,10 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
       "active_fill": "#f2c763",
       "inactive_fill": "#34445a",
       "active_text": "#101722",
-      "inactive_text": "#f5f6f7"
+      "inactive_text": "#f5f6f7",
+      "max_label_font_size": 24,
+      "max_border_width": 2,
+      "border_color": "#101722"
     }
   }
 }
@@ -96,22 +102,24 @@ resolution: 1280x720
 background: "#101722"
 canvas:
   padding: 64
-  padding-bottom: 48
+  padding_bottom: 48
 islands:
   sandwich:
-    padding-top: 8
+    padding_top: 8
   progress_bar:
     show: true
     height: 10
 ```
 
-The canvas and each island accept `padding`, `padding-top`, `padding-right`, `padding-bottom`, and `padding-left` in pixels. Each side uses its own setting first, then `padding`, then its default. Use `0` to remove padding. The canvas defaults to 64 pixels on each side. The title defaults to 16 pixels of bottom padding, Tempo–Unit to 16 pixels of top padding, and the progress bar to 28 pixels of top padding. All other island sides default to zero.
+The canvas and each island accept `padding`, `padding_top`, `padding_right`, `padding_bottom`, and `padding_left` in pixels. Each side uses its own setting first, then `padding`, then its default. Use `0` to remove padding. The canvas defaults to 64 pixels on each side. The title defaults to 16 pixels of bottom padding, Tempo–Unit to 16 pixels of top padding, and the progress bar to 28 pixels of top padding. All other island sides default to zero.
 
 Adjacent islands add their facing padding values. Hidden islands take up no space. The title, Tempo–Unit, and progress bar accept a content `height` in pixels before padding. Their defaults are 40, 32, and 12 pixels respectively. The sandwich uses the remaining space. Very short content heights can clip text.
 
 Set `islands.tempo_unit.show_tempo` and `islands.tempo_unit.show_unit` independently. Both default to `false`. The CLI flags `--show-tempo` and `--show-unit` enable their corresponding fields even if the config file sets them to `false`.
 
 Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
+
+The title and Tempo–Unit use `font_size` and `text_color`. Tempo–Unit scales the note and text together to fit the available width and draws both in the same color. The sandwich uses `max_label_font_size` as the largest tile label size and hides labels when the fitted size falls below 10 pixels. Use `border_color` and `max_border_width` to style tile borders. The border width is limited to one quarter of the tile's shorter side, and `0` hides borders. Specify sizes in whole pixels and use positive values for font sizes.
 
 Set the optional top-level `font_family` to an installed family name, for example `"font_family": "Malgun Gothic"`. It applies to the title, tile labels, and the Tempo–Unit text in both PNG and MP4 output. The family must be available in the environment that runs SandVis. An empty or unavailable name produces an error before writing the output. Omit the setting to use the default fonts.
 

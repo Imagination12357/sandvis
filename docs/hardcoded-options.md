@@ -7,17 +7,17 @@
 | 항목 | 현재 값 | 영향과 근거 |
 |---|---|---|
 | 해상도·FPS | 기본 `1920×1080`, `30fps` | 해상도는 `1280×720`과 `1920×1080`, FPS는 `24`, `30`, `60` 중에서 CLI 또는 설정 파일로 선택합니다. [렌더 설정](../README.md#render-settings) |
-| 영상 길이 | 선택한 FPS에서 최대 1시간 | 입력 스코어가 유효해도 이 한도를 넘으면 영상 출력을 거부합니다. [프레임 수 검증](../src/render.rs#L726) |
+| 영상 길이 | 선택한 FPS에서 최대 1시간 | 입력 스코어가 유효해도 이 한도를 넘으면 영상 출력을 거부합니다. [프레임 수 검증](../src/render.rs#L747) |
 | 구간 렌더 | `--start` 기본 `0`초, `--end` 기본 스코어 끝 | 시작 시각에 보이는 프레임부터 종료 시각 전에 시작하는 프레임까지 출력합니다. 진행률은 스코어 전체 길이를 기준으로 계산합니다. [프레임 범위 계산](../src/time.rs#L78) |
-| 포맷·인코더 | 영상 `.mp4`, `libx264` 우선 | `libx264`를 찾지 못하면 `fframes`가 해당 코덱의 기본 인코더를 시도합니다. `yuv420p`, 색 변환 `BT.601`, GOP `24`, 비트레이트 미지정은 `fframes` 1.4.0의 기본 설정입니다. [출력 경로 검증](../src/render.rs#L460) · [인코더 설정](../src/render.rs#L529) |
-| PNG 미리보기 | `--at` 기본 `0`초, `.png` | 선택한 FPS에서 지정 시각에 표시되는 프레임을 저장합니다. 입력 시각은 스코어 시작부터 종료 직전까지입니다. [프레임 선택](../src/time.rs#L57) · [PNG 출력](../src/render.rs#L401) |
-| 캔버스·아일랜드 패딩 | 캔버스 네 방향 `64px`. 제목 아래 `16px`, Tempo–Unit 위 `16px`, 진행 막대 위 `28px`. 나머지 아일랜드 방향은 `0px` | `canvas`와 각 아일랜드에서 `padding`이나 방향별 `padding-*`로 바꿀 수 있습니다. 서로 마주 보는 패딩을 더하며 숨긴 아일랜드는 공간을 차지하지 않습니다. [렌더 설정](../README.md#render-settings) · [배치 영역](../src/render.rs#L631) |
-| 배경·강조 색 | 기본 배경 `#101722`, 활성 `#f2c763`, 비활성 `#34445a`, 비활성 글자 `#f5f6f7` | 캔버스 배경색과 샌드위치의 타일·숫자 색은 설정 파일로 바꿀 수 있습니다. 샌드위치 테두리에는 고정 색을 씁니다. [팔레트](../src/render.rs#L31) · [샌드위치 색 적용](../src/render.rs#L961) |
-| 글꼴 | 기본 제목·Tempo–Unit `Arial, sans-serif`, 타일 숫자 `Arial` | 루트 `font_family`에 실행 환경에 설치된 패밀리 이름을 주면 세 텍스트에 공통으로 적용합니다. 지정한 글꼴이 비어 있거나 검색되지 않으면 출력 전에 오류를 냅니다. [렌더 옵션](../src/render.rs#L139) · [글꼴 검증](../src/render.rs#L726) |
-| 테두리·숫자 | 테두리 최대 `2px`, 작은 사각형에서는 짧은 변의 25% 이하. 숫자 최대 `24px`, 계산된 크기가 `10px` 미만이면 생략 | 글자 크기는 사각형 높이의 55%와 `너비 ÷ (자릿수 + 1)`로도 제한합니다. 세로 기준선은 중앙에서 글자 크기의 35%만큼 내립니다. 숫자는 기본으로 표시하며 `--no-tile-labels` 또는 `islands.sandwich.show_tile_labels = false`로 숨길 수 있습니다. [글꼴 로딩](../src/render.rs#L517) · [테두리와 숫자 배치](../src/render.rs#L961) |
-| 진행 막대 | 내용 높이 `12px`, 채움색 `#f2c763`, 트랙색 `#34445a` | 기본 배치에서 막대 아래쪽은 캔버스 하단으로부터 `64px` 위에 놓입니다. `islands.progress_bar`의 `height`, `fill_color`, `track_color`로 각각 바꿀 수 있습니다. 기본으로 숨기며 `--show-progress-bar` 또는 `islands.progress_bar.show = true`로 표시합니다. [진행 막대](../src/render.rs#L1008) |
-| 제목 아일랜드 | 내용 높이 `40px`, 글자 `32px`, 색 `#f5f6f7` | 텍스트를 한 줄로 가운데 배치하며 영역을 넘으면 잘립니다. 기준선은 내용 영역 세로 중앙에서 `12px` 아래입니다. `islands.title.height`와 `islands.title.text_color`로 높이와 글자색을 바꿀 수 있습니다. `--no-title`이나 `islands.title.show = false`로 숨길 수 있습니다. [제목 렌더링](../src/render.rs#L882) |
-| Tempo–Unit 아일랜드 | 내용 높이 `32px`, 글자 `22px`, 색 `#f5f6f7` | 높이는 `islands.tempo_unit.height`로 바꿀 수 있습니다. 기본 높이에서 축소 없이 그릴 때 기준선은 내용 영역 위에서 `24px`입니다. 음표 머리는 `10×6px`, 줄기는 길이 `15px`·두께 `2px`이며 텍스트와 `7px` 간격을 둡니다. 두 항목을 기본으로 숨기며 `--show-tempo`와 `--show-unit` 또는 `islands.tempo_unit.show_tempo`와 `islands.tempo_unit.show_unit`으로 각각 표시합니다. [Tempo–Unit 렌더링](../src/render.rs#L903) |
+| 포맷·인코더 | 영상 `.mp4`, `libx264` 우선 | `libx264`를 찾지 못하면 `fframes`가 해당 코덱의 기본 인코더를 시도합니다. `yuv420p`, 색 변환 `BT.601`, GOP `24`, 비트레이트 미지정은 `fframes` 1.4.0의 기본 설정입니다. [출력 경로 검증](../src/render.rs#L481) · [인코더 설정](../src/render.rs#L550) |
+| PNG 미리보기 | `--at` 기본 `0`초, `.png` | 선택한 FPS에서 지정 시각에 표시되는 프레임을 저장합니다. 입력 시각은 스코어 시작부터 종료 직전까지입니다. [프레임 선택](../src/time.rs#L57) · [PNG 출력](../src/render.rs#L422) |
+| 캔버스·아일랜드 패딩 | 캔버스 네 방향 `64px`. 제목 아래 `16px`, Tempo–Unit 위 `16px`, 진행 막대 위 `28px`. 나머지 아일랜드 방향은 `0px` | `canvas`와 각 아일랜드에서 `padding`이나 방향별 `padding_*`로 바꿀 수 있습니다. 서로 마주 보는 패딩을 더하며 숨긴 아일랜드는 공간을 차지하지 않습니다. [렌더 설정](../README.md#render-settings) · [배치 영역](../src/render.rs#L652) |
+| 배경·강조 색 | 기본 배경 `#101722`, 활성 `#f2c763`, 비활성 `#34445a`, 비활성 글자 `#f5f6f7` | 캔버스 배경색과 샌드위치의 타일·숫자·테두리 색은 설정 파일로 바꿀 수 있습니다. [팔레트](../src/render.rs#L31) · [샌드위치 색 적용](../src/render.rs#L993) |
+| 글꼴 | 기본 제목·Tempo–Unit `Arial, sans-serif`, 타일 숫자 `Arial` | 루트 `font_family`에 실행 환경에 설치된 패밀리 이름을 주면 세 텍스트에 공통으로 적용합니다. 지정한 글꼴이 비어 있거나 검색되지 않으면 출력 전에 오류를 냅니다. [렌더 옵션](../src/render.rs#L142) · [글꼴 검증](../src/render.rs#L747) |
+| 테두리·숫자 | 테두리 최대 기본 `2px`, 숫자 최대 기본 `24px` | `islands.sandwich`의 `max_border_width`, `border_color`, `max_label_font_size`로 바꿀 수 있습니다. 테두리 두께는 짧은 변의 25% 이하이며 `0`이면 숨겨집니다. 숫자 크기는 타일 높이의 55%와 `너비 ÷ (자릿수 + 1)`로도 제한하며 `10px` 미만이면 숨깁니다. 기준선은 중앙에서 글자 크기의 35%만큼 내립니다. `--no-tile-labels`와 `show_tile_labels = false`는 모든 숫자를 숨깁니다. [테두리와 숫자 배치](../src/render.rs#L993) |
+| 진행 막대 | 내용 높이 `12px`, 채움색 `#f2c763`, 트랙색 `#34445a` | 기본 배치에서 막대 아래쪽은 캔버스 하단으로부터 `64px` 위에 놓입니다. `islands.progress_bar`의 `height`, `fill_color`, `track_color`로 각각 바꿀 수 있습니다. 기본으로 숨기며 `--show-progress-bar` 또는 `islands.progress_bar.show = true`로 표시합니다. [진행 막대](../src/render.rs#L1040) |
+| 제목 아일랜드 | 내용 높이 `40px`, 글자 `32px`, 색 `#f5f6f7` | `islands.title`의 `height`, `font_size`, `text_color`로 바꿀 수 있습니다. 텍스트는 가운데 배치하며 영역을 넘으면 잘립니다. 기준선은 세로 중앙에서 글자 크기의 37.5%만큼 내립니다. `--no-title`이나 `islands.title.show = false`로 숨길 수 있습니다. [제목 렌더링](../src/render.rs#L913) |
+| Tempo–Unit 아일랜드 | 내용 높이 `32px`, 글자 `22px`, 색 `#f5f6f7` | `islands.tempo_unit`의 `height`, `font_size`, `text_color`로 바꿀 수 있습니다. 음표와 글자는 같은 색을 쓰고 함께 확대·축소합니다. 기본 크기에서 음표 머리는 `10×6px`, 줄기는 길이 `15px`·두께 `2px`이며 글자와 `7px` 간격을 둡니다. 두 항목을 기본으로 숨기며 `--show-tempo`와 `--show-unit` 또는 `show_tempo`와 `show_unit`으로 각각 표시합니다. [Tempo–Unit 렌더링](../src/render.rs#L934) |
 
 CPU 백엔드는 워커마다 글자 캐시 용량을 `1024`개로 설정합니다. 제목을 표시하면 워커별 `64 MiB` 정적 픽셀 캐시에서 제목이 한 자리를 예약하고, 나머지는 샌드위치에 사용합니다. 병렬도는 `FFRAMES_NUM_THREADS` 환경 변수로 바꿀 수 있고, 미지정 시 Rayon 스레드 수를 사용합니다.
 
@@ -32,7 +32,7 @@ CPU 백엔드는 워커마다 글자 캐시 용량을 `1024`개로 설정합니�
 
 ## 3. 이미 선택 가능한 정책과 스펙 규칙
 
-덮어쓰기와 백엔드 로그는 Rust의 `RenderOptions`로 선택할 수 있습니다. CLI는 기본적으로 기존 파일을 보존하고 백엔드 진행 로그를 숨깁니다. Rust의 기본 옵션도 기존 파일을 보존합니다. 성공적으로 출력을 만든 뒤 기존 파일을 교체하려면 `overwrite`를 켭니다. 임시 디렉터리 접두사 `.sandvis-`와 파일명 `video.mp4`와 `preview.png`는 저장 처리에 쓰이는 내부 이름입니다. [렌더 옵션과 저장 정책](../src/render.rs#L139) · [CLI 설정](../src/main.rs#L95)
+덮어쓰기와 백엔드 로그는 Rust의 `RenderOptions`로 선택할 수 있습니다. CLI는 기본적으로 기존 파일을 보존하고 백엔드 진행 로그를 숨깁니다. Rust의 기본 옵션도 기존 파일을 보존합니다. 성공적으로 출력을 만든 뒤 기존 파일을 교체하려면 `overwrite`를 켭니다. 임시 디렉터리 접두사 `.sandvis-`와 파일명 `video.mp4`와 `preview.png`는 저장 처리에 쓰이는 내부 이름입니다. [렌더 옵션과 저장 정책](../src/render.rs#L142) · [CLI 설정](../src/main.rs#L95)
 
 `repeat` 생략 시 `1`, 4분음표 기준 BPM, Root와 Leaves의 ID 규칙, 무음 출력은 스펙이 정의한 동작입니다. `ceil(길이 × FPS)`와 정확한 프레임 시각 조회는 현재 구현에서 프레임 수와 활성 상태를 맞추는 규칙입니다. [Scene 속성](../SPEC.md#L171) · [ID 모델](../SPEC.md#L796) · [프레임 시간 계산](../src/time.rs#L46)
 

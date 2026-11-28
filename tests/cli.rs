@@ -439,7 +439,7 @@ fn previews_yaml_files_and_yaml_on_stdin_with_yaml_settings() {
     .unwrap();
     fs::write(
         &config,
-        "resolution: 1280x720\nbackground: '#2020a0'\ncanvas:\n  padding: 32\n  padding-top: 0\nislands:\n  tempo_unit:\n    show_tempo: true\n    padding-top: 8\n    height: 36\n",
+        "resolution: 1280x720\nbackground: '#2020a0'\ncanvas:\n  padding: 32\n  padding_top: 0\nislands:\n  tempo_unit:\n    show_tempo: true\n    padding_top: 8\n    height: 36\n    font_size: 20\n    text_color: '#70e090'\n",
     )
     .unwrap();
     let file = sandvis()
