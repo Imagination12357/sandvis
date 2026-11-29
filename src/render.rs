@@ -377,10 +377,10 @@ impl Default for ProgressBarOptions {
 pub struct SandwichOptions {
     /// Draw the length in units on each tile with room for a label.
     pub show_tile_labels: bool,
-    pub active_fill: RgbColor,
-    pub inactive_fill: RgbColor,
-    pub active_text: RgbColor,
-    pub inactive_text: RgbColor,
+    pub active_fill_color: RgbColor,
+    pub inactive_fill_color: RgbColor,
+    pub active_text_color: RgbColor,
+    pub inactive_text_color: RgbColor,
     /// Maximum tile label font size in pixels before fitting to the tile.
     pub max_label_font_size: u32,
     /// Maximum tile border width in pixels. Zero hides the border.
@@ -395,10 +395,10 @@ impl Default for SandwichOptions {
     fn default() -> Self {
         Self {
             show_tile_labels: true,
-            active_fill: ACTIVE_FILL,
-            inactive_fill: INACTIVE_FILL,
-            active_text: BACKGROUND,
-            inactive_text: RgbColor([0xf5, 0xf6, 0xf7]),
+            active_fill_color: ACTIVE_FILL,
+            inactive_fill_color: INACTIVE_FILL,
+            active_text_color: BACKGROUND,
+            inactive_text_color: RgbColor([0xf5, 0xf6, 0xf7]),
             max_label_font_size: 24,
             max_border_width: 2,
             border_color: BACKGROUND,
@@ -1002,9 +1002,9 @@ fn draw_sandwich(
         .map(|rect| {
             let is_active = active_node_ids.binary_search(&rect.id).is_ok();
             let (fill, text_color) = if is_active {
-                (options.active_fill, options.active_text)
+                (options.active_fill_color, options.active_text_color)
             } else {
-                (options.inactive_fill, options.inactive_text)
+                (options.inactive_fill_color, options.inactive_text_color)
             };
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
@@ -1311,7 +1311,7 @@ mod tests {
                 r##"{{"islands":{{
                     "title":{{"font_size":{},"text_color":"#ff0000"}},
                     "tempo_unit":{{"show_tempo":true,"font_size":{},"text_color":"#00ff00"}},
-                    "sandwich":{{"max_label_font_size":{},"active_text":"#0000ff",
+                    "sandwich":{{"max_label_font_size":{},"active_text_color":"#0000ff",
                         "max_border_width":{},"border_color":"#ff00ff",
                         "padding_left":{side_padding},"padding_right":{side_padding}}}
                 }}}}"##,

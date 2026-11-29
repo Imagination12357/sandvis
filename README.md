@@ -81,10 +81,10 @@ sandvis render input.json -o output.mp4 --config render.json --fps 60
     },
     "sandwich": {
       "show_tile_labels": true,
-      "active_fill": "#f2c763",
-      "inactive_fill": "#34445a",
-      "active_text": "#101722",
-      "inactive_text": "#f5f6f7",
+      "active_fill_color": "#f2c763",
+      "inactive_fill_color": "#34445a",
+      "active_text_color": "#101722",
+      "inactive_text_color": "#f5f6f7",
       "max_label_font_size": 24,
       "max_border_width": 2,
       "border_color": "#101722"

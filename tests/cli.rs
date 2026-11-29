@@ -564,7 +564,7 @@ fn renders_all_presets_with_config_colors_and_cli_overrides() {
     fs::write(
         &config,
         r##"{"resolution":"1280x720","fps":24,"background":"#2020A0",
-        "islands":{"sandwich":{"active_fill":"#20A020"}}}"##,
+        "islands":{"sandwich":{"active_fill_color":"#20A020"}}}"##,
     )
     .unwrap();
 

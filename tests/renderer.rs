@@ -25,7 +25,7 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
         "resolution": "1280x720",
         "fps": 24,
         "background": "#1234Ab",
-        "islands": {"sandwich": {"active_fill": "#ABCDEF"}}
+        "islands": {"sandwich": {"active_fill_color": "#ABCDEF"}}
     }"##,
     )
     .unwrap();
@@ -33,11 +33,11 @@ fn render_config_preserves_defaults_and_checks_colors_and_keys() {
     assert_eq!(options.fps, 24);
     assert_eq!(options.background, RgbColor([0x12, 0x34, 0xab]));
     assert_eq!(
-        options.islands.sandwich.active_fill,
+        options.islands.sandwich.active_fill_color,
         RgbColor([0xab, 0xcd, 0xef])
     );
     assert_eq!(
-        options.islands.sandwich.inactive_fill,
+        options.islands.sandwich.inactive_fill_color,
         RgbColor([0x34, 0x44, 0x5a])
     );
     assert!(!options.islands.progress_bar.show);
