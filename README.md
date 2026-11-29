@@ -51,7 +51,7 @@ The preview saves the video frame visible at `--at` seconds. Omit `--at` for the
 
 ### Render settings
 
-Use `--resolution` (`1280x720` or `1920x1080`) and `--fps` (`24`, `30`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. The `--config` file can be JSON or YAML. Explicit CLI options override the file, and omitted fields use the defaults.
+Use `--resolution` (`1280x720`, `1920x1080`, `2560x1440`, or `3840x2160`) and `--fps` (`24`, `25`, `30`, `50`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. The `--config` file can be JSON or YAML. Explicit CLI options override the file, and omitted fields use the defaults.
 
 ```sh
 sandvis render input.json -o output.mp4 --config render.json --fps 60

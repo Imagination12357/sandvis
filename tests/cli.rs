@@ -59,7 +59,7 @@ fn usage_errors_exit_two_and_report_on_stderr() {
         &["compile", "score.json"],
         &["render", "score.json", "-o", "out.mp4", "-y"],
         &["render", "score.json", "-o", "out.mp4", "--force"],
-        &["render", "score.json", "-o", "out.mp4", "--fps", "25"],
+        &["render", "score.json", "-o", "out.mp4", "--fps", "48"],
         &[
             "render",
             "score.json",
@@ -293,15 +293,15 @@ fn preview_writes_a_png_and_only_replaces_it_after_success() {
         assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid preview time"));
     }
     assert!(fs::read(&output).unwrap() == first_png);
-    let next = preview(&["--overwrite", "--at", "0.1", "--resolution", "1920x1080"]);
+    let next = preview(&["--overwrite", "--at", "0.1", "--resolution", "2560x1440"]);
     assert!(
         next.status.success(),
         "{}",
         String::from_utf8_lossy(&next.stderr)
     );
     let next_png = fs::read(&output).unwrap();
-    assert_eq!(&next_png[16..20], &1920_u32.to_be_bytes());
-    assert_eq!(&next_png[20..24], &1080_u32.to_be_bytes());
+    assert_eq!(&next_png[16..20], &2560_u32.to_be_bytes());
+    assert_eq!(&next_png[20..24], &1440_u32.to_be_bytes());
 }
 
 #[cfg(feature = "render")]
@@ -568,8 +568,19 @@ fn renders_all_presets_with_config_colors_and_cli_overrides() {
     )
     .unwrap();
 
-    for (resolution, width, height) in [("1280x720", 1280, 720), ("1920x1080", 1920, 1080)] {
-        for (fps, frames) in [("24", "3"), ("30", "3"), ("60", "6")] {
+    for (resolution, width, height) in [
+        ("1280x720", 1280, 720),
+        ("1920x1080", 1920, 1080),
+        ("2560x1440", 2560, 1440),
+        ("3840x2160", 3840, 2160),
+    ] {
+        for (fps, frames) in [
+            ("24", "3"),
+            ("25", "3"),
+            ("30", "3"),
+            ("50", "5"),
+            ("60", "6"),
+        ] {
             let output = directory.path().join(format!("{resolution}-{fps}.mp4"));
             let mut cli = sandvis();
             cli.arg("render")

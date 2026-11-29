@@ -67,11 +67,11 @@ struct RenderArgs {
     /// JSON or YAML file with render settings.
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Output resolution (1280x720 or 1920x1080).
-    #[arg(long, value_parser = ["1280x720", "1920x1080"])]
+    /// Output resolution preset.
+    #[arg(long, value_parser = ["1280x720", "1920x1080", "2560x1440", "3840x2160"])]
     resolution: Option<String>,
-    /// Output frame rate (24, 30, or 60).
-    #[arg(long, value_parser = PossibleValuesParser::new(["24", "30", "60"]).map(|fps| fps.parse::<usize>().unwrap()))]
+    /// Output frame rate in frames per second.
+    #[arg(long, value_parser = PossibleValuesParser::new(["24", "25", "30", "50", "60"]).map(|fps| fps.parse::<usize>().unwrap()))]
     fps: Option<usize>,
 }
 

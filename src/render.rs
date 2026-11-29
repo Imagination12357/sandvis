@@ -85,7 +85,10 @@ impl fmt::Display for RenderError {
             Self::UnsupportedOutput => f.write_str("output path must end in .mp4"),
             Self::UnsupportedPreviewOutput => f.write_str("output path must end in .png"),
             Self::UnsupportedFrameRate(fps) => {
-                write!(f, "unsupported frame rate {fps}; choose 24, 30, or 60 fps")
+                write!(
+                    f,
+                    "unsupported frame rate {fps}; choose 24, 25, 30, 50, or 60 fps"
+                )
             }
             Self::VideoTimeRangeOutOfBounds {
                 start,
@@ -151,7 +154,7 @@ pub struct RenderOptions {
     pub video_range: Option<VideoTimeRange>,
     /// Output dimensions.
     pub resolution: RenderResolution,
-    /// Output frame rate. Supported values are 24, 30, and 60.
+    /// Output frame rate. Supported values are 24, 25, 30, 50, and 60.
     pub fps: usize,
     /// Color of the video canvas behind the islands.
     pub background: RgbColor,
@@ -201,6 +204,8 @@ impl RenderOptions {
 pub enum RenderResolution {
     Hd720,
     FullHd1080,
+    Qhd1440,
+    Uhd2160,
 }
 
 impl FromStr for RenderResolution {
@@ -210,7 +215,9 @@ impl FromStr for RenderResolution {
         match value {
             "1280x720" => Ok(Self::Hd720),
             "1920x1080" => Ok(Self::FullHd1080),
-            _ => Err("resolution must be 1280x720 or 1920x1080"),
+            "2560x1440" => Ok(Self::Qhd1440),
+            "3840x2160" => Ok(Self::Uhd2160),
+            _ => Err("resolution must be 1280x720, 1920x1080, 2560x1440, or 3840x2160"),
         }
     }
 }
@@ -440,26 +447,35 @@ fn render_with_options(
     options: RenderOptions,
     target: RenderTarget,
 ) -> Result<(), RenderError> {
-    match (options.resolution, options.fps) {
-        (RenderResolution::Hd720, 24) => {
-            render_preset::<1280, 720, 24>(score, output, options, target)
+    match options.resolution {
+        RenderResolution::Hd720 => {
+            render_at_resolution::<1280, 720>(score, output, options, target)
         }
-        (RenderResolution::Hd720, 30) => {
-            render_preset::<1280, 720, 30>(score, output, options, target)
+        RenderResolution::FullHd1080 => {
+            render_at_resolution::<1920, 1080>(score, output, options, target)
         }
-        (RenderResolution::Hd720, 60) => {
-            render_preset::<1280, 720, 60>(score, output, options, target)
+        RenderResolution::Qhd1440 => {
+            render_at_resolution::<2560, 1440>(score, output, options, target)
         }
-        (RenderResolution::FullHd1080, 24) => {
-            render_preset::<1920, 1080, 24>(score, output, options, target)
+        RenderResolution::Uhd2160 => {
+            render_at_resolution::<3840, 2160>(score, output, options, target)
         }
-        (RenderResolution::FullHd1080, 30) => {
-            render_preset::<1920, 1080, 30>(score, output, options, target)
-        }
-        (RenderResolution::FullHd1080, 60) => {
-            render_preset::<1920, 1080, 60>(score, output, options, target)
-        }
-        (_, fps) => Err(RenderError::UnsupportedFrameRate(fps)),
+    }
+}
+
+fn render_at_resolution<const WIDTH: u32, const HEIGHT: u32>(
+    score: &CompiledScore,
+    output: &Path,
+    options: RenderOptions,
+    target: RenderTarget,
+) -> Result<(), RenderError> {
+    match options.fps {
+        24 => render_preset::<WIDTH, HEIGHT, 24>(score, output, options, target),
+        25 => render_preset::<WIDTH, HEIGHT, 25>(score, output, options, target),
+        30 => render_preset::<WIDTH, HEIGHT, 30>(score, output, options, target),
+        50 => render_preset::<WIDTH, HEIGHT, 50>(score, output, options, target),
+        60 => render_preset::<WIDTH, HEIGHT, 60>(score, output, options, target),
+        fps => Err(RenderError::UnsupportedFrameRate(fps)),
     }
 }
 
