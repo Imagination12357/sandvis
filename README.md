@@ -2,23 +2,23 @@
 
 SandVis stacks layers of musical meter like a sandwich and renders them as a silent video.
 
-![SandVis preview showing two rhythmic subdivisions stacked between a shared top row and a row of eighth notes](docs/sandvis-preview.png)
+![SandVis preview showing seven eighth notes grouped as 2 + 5 and 3 + (2 + 2)](docs/sandvis-preview.png)
 
 ## Quick start
 
 [Build SandVis from source](#build-from-source), then save this score as `score.yaml`.
 
 ```yaml
-title: Five Eighth Notes
+title: Seven Eighth Notes
 measures:
-  - rhythm: "(2 3);(3 2)"
+  - rhythm: "(2 5); (3 (2 2))"
     bpm: 120
     unit: 1/8
     repeat: 4
   - rhythm: "5"
 ```
 
-The first scene divides the same five eighth notes two ways. The semicolon separates the two rhythms. The second scene inherits the tempo and note length. Quote a rhythm such as `"5"` so YAML reads it as a string, and leave `bpm` unquoted.
+The first scene groups the same seven eighth notes two ways. The semicolon separates the rhythms. In `(3 (2 2))`, the inner parentheses keep the two pairs together as a group of four. The second scene inherits the tempo and note length. Quote a rhythm such as `"5"` so YAML reads it as a string, and leave `bpm` unquoted.
 
 ```sh
 sandvis render score.yaml -o score.mp4
