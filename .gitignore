@@ -1,1 +1,4 @@
 /target/
+/.personal_test/
+# SA-002 covers an experiment pending final integration.
+/.audit/sleuth-audit/002/

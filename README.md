@@ -121,7 +121,7 @@ Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_t
 
 The title and Tempo–Unit use `font_size` and `text_color`. Tempo–Unit scales the note and text together to fit the available width and draws both in the same color. The sandwich uses `max_label_font_size` as the largest tile label size and hides labels when the fitted size falls below 10 pixels. Use `border_color` and `max_border_width` to style tile borders. The border width is limited to one quarter of the tile's shorter side, and `0` hides borders. Specify sizes in whole pixels and use positive values for font sizes.
 
-Set the optional top-level `font_family` to an installed family name, for example `"font_family": "Malgun Gothic"`. It applies to the title, tile labels, and the Tempo–Unit text in both PNG and MP4 output. The family must be available in the environment that runs SandVis. An empty or unavailable name produces an error before writing the output. Omit the setting to use the default fonts.
+Set the optional top-level `font_family` to the name of a font family installed where SandVis runs. It applies to the title, tile labels, and Tempo–Unit text in both PNG and MP4 output. An empty or unavailable name produces an error before SandVis writes the output. Omit the setting to use the default fonts.
 
 ## Render from Rust
 
@@ -144,3 +144,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Rendering needs the [fframes native build dependencies](https://github.com/dmtrKovalenko/fframes#requirements) and an H.264 encoder. On Windows, point `FFMPEG_DIR` at a shared FFmpeg 9 SDK, point `LIBCLANG_PATH` at the directory containing `libclang.dll`, and add the SDK's `bin` directory to `PATH`. When using only the compiler and resolvers in a Rust dependency, set `default-features = false` to omit the CLI.
+
+See the [implementation specification](SPEC.md) for the full score grammar and rendering model.

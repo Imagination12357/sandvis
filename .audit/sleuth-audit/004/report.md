@@ -1,35 +1,35 @@
 # Sleuth Audit — SandVis — SA-004
 
-- 상태는 **Complete**다.
-- 기준 소스는 `0db34ab`이며, 이전 감사 커밋 `ab3c9ad` 이후의 PNG 프리뷰, 렌더 API, 시스템 글꼴, YAML, 구간 렌더링과 두 수정의 후속 경로를 우선 검토했다.
-- 전체 범위는 소스, 테스트와 fixture, 패키지 설정 및 잠금 파일, 프로젝트 문서와 라이선스다. 이전 감사 기록, 개인 테스트 파일, 빌드 산출물, 원격 메타데이터와 의존성 내부 구현은 범위에서 제외했다. 의존성은 호출 경로에 필요한 계약을 확인했다.
+- Status is **Complete**.
+- The baseline is `0db34ab`. The review focused on PNG previews, the render API, system fonts, YAML, video excerpts, and paths affected by two fixes since audit commit `ab3c9ad`.
+- The review covered source, tests and fixtures, package configuration and lockfile, documentation, and licenses. Earlier audits, personal test files, build output, remote metadata, and dependency internals were outside its scope. It checked dependency contracts relevant to the calling code.
 
-## 요약
+## Summary
 
-**Minor (Nice to Have) · Confirmed 1건**을 재현했다. 양의 십진수인 일부 YAML BPM 표기가 거부된다. 악보 끝에서 마지막 프레임을 포함하는 동작은 구간 렌더링의 의도된 예외로 확인했다.
+The audit reproduced one Minor (Nice to Have) defect. SandVis rejects some positive decimal BPM spellings in YAML. Including the last frame at the score end is an intentional exception in excerpt rendering.
 
-## 발견 사항
+## Findings
 
-### SA-004-002 — YAML에서 일부 양의 십진수 BPM이 거부됨
+### SA-004-002. SandVis rejects some positive decimal BPM values in YAML
 
 **Minor (Nice to Have) · Confirmed**
 
-YAML의 `bpm: +120.5`, `bpm: 120.`, `bpm: .5`는 따옴표 없는 양의 십진수다. YAML 역직렬화에서 숫자를 읽은 뒤, SandVis가 정확한 타이밍 계산을 위해 확보한 원문에 JSON 숫자 문법을 다시 적용해 이 표기를 거부한다. `bpm must be an unquoted decimal number` 오류는 실제 원인을 설명하지 못한다. [입력 스펙](../../../SPEC.md#L178) · [BPM 원문 검사](../../../src/compiler.rs#L380) · [YAML 1.2.2 Core Schema](https://yaml.org/spec/1.2.2/#1032-tag-resolution)
+YAML accepts `bpm: +120.5`, `bpm: 120.`, and `bpm: .5` as unquoted positive decimals. After YAML deserialization, SandVis checks the original numeric spelling against JSON grammar even though it only needs that spelling for exact timing. The error `bpm must be an unquoted decimal number` misses the cause. [Input specification](../../../SPEC.md#L178) · [BPM spelling check](../../../src/compiler.rs#L380) · [YAML 1.2.2 Core Schema](https://yaml.org/spec/1.2.2/#1032-tag-resolution)
 
-같은 YAML 악보에서 `bpm`만 바꿔 720p PNG 프리뷰를 요청했다. `120.5`와 `1.20e2`는 종료 코드 0과 PNG를 반환했다. `+120.5`, `120.`, `.5`, `0120`는 모두 종료 코드 1과 위 오류를 반환했다.
+A 720p PNG reproduction changed only the BPM in the same score. `120.5` and `1.20e2` returned status 0 and a PNG. `+120.5`, `120.`, `.5`, and `0120` returned status 1 and the error above.
 
-## 결함에서 제외한 항목
+## Ruled-out defects
 
-- **SA-004-001 · Disproven.** BPM `149.99999999999999999`, rhythm `1`, unit `1/16`을 30fps로 렌더했을 때 종료 생략과 `--end 0.1`은 각각 4장, `--end 0.09999999999999999`는 3장이었다. 정확한 길이가 0.1초를 조금 넘고 공개 길이는 0.1초다. 도입 커밋 `0db34ab`의 테스트가 명시적 끝을 공개 길이로 지정하면 마지막 프레임을 포함한다고 단언한다. 사용자는 이 예외를 A1로 확정했다. [종료 계산](../../../src/time.rs#L78) · [도입 당시 테스트](../../../src/time.rs#L173)
+- **SA-004-001 · Disproven.** At 30 fps with BPM `149.99999999999999999`, Rhythm `1`, and Unit `1/16`, both the full render and `--end 0.1` produced four frames. `--end 0.09999999999999999` produced three. The exact duration slightly exceeds 0.1 seconds and the public API reports 0.1 seconds. Commit `0db34ab` tests the intended exception that an end equal to the reported score duration includes the last frame. The project owner selected this rule as option A1. [End-time calculation](../../../src/time.rs#L78) · [Original test](../../../src/time.rs#L173)
 
-- **SA-004-003 · Disproven.** `preview`로 입력과 동일한 `source.png` 출력을 지정하고 `--overwrite`를 사용하자 종료 코드 1을 반환하고 JSON을 보존했다. MP4의 기존 입력·설정 충돌 회귀 테스트도 통과했다. [공통 CLI 경로 검사](../../../src/main.rs#L117)
-- **SA-004-004 · Disproven.** YAML 설정의 `resolution`을 두 번 적으면 YAML 파싱 단계에서 `duplicate mapping key: resolution`으로 거부됐다. 중첩 설정 객체 검사를 포함한 기존 CLI 테스트도 통과했다. [설정 파싱](../../../src/main.rs#L225)
+- **SA-004-003 · Disproven.** Passing the same `source.png` as input and output to `preview` with `--overwrite` returned status 1 and preserved the JSON. The existing MP4 input and config collision tests also passed. [Shared CLI path check](../../../src/main.rs#L117)
+- **SA-004-004 · Disproven.** A YAML config containing two `resolution` keys failed during YAML parsing with `duplicate mapping key: resolution`. Existing CLI tests passed, including nested config object checks. [Config parsing](../../../src/main.rs#L225)
 
-## 검토 범위와 검증 한계
+## Scope and limits
 
-- 컴파일러에서 JSON·YAML 객체 경계, 스칼라 타입, BPM·Unit 상속, 정확한 타임라인과 Rhythm DSL 확장 제한을 확인했다. YAML 별칭과 병합, UTF-8 BOM과 CRLF, 여러 YAML 문서 거부를 임시 파일로 확인했다.
-- 시간·레이아웃에서 반복 활성 ID, 공유 직사각형 경계, 시작 시각의 프레임 선택, 명시적 끝과 실제 영상 프레임 수를 대조했다.
-- 렌더러에서 fframes 구간 전달, 원본 스코어 진행률, SVG 캐시, PNG·MP4 스테이징과 최종 교체를 추적했다. Windows에서 설정 글꼴을 Arial과 Courier New로 바꾸면 PNG와 MP4 모두 제목 영역의 디코딩된 픽셀이 달라졌다. 1시간 0.5초 악보는 0초 PNG 프리뷰와 0.1초 MP4 구간 모두 전체 악보 길이 한도에 걸렸고, 문서의 전체 악보 한도와 일치한다.
-- CLI의 공통 설정과 형식 선택, 공개 API의 기능 게이트, Cargo 설정과 문서·라이선스 표기를 검토했다.
-- Windows x64와 로컬 FFmpeg 9에서 `cargo test --offline --locked --features render -- --include-ignored` 57개, `cargo test --offline --locked` 33개, `cargo test --offline --locked --no-default-features` 29개가 통과했다. 테스트 수에는 doctest가 포함된다.
-- Linux·macOS와 시스템 글꼴이 없는 환경에서는 실행하지 않았다. 최대 규모 악보의 메모리와 렌더 시간은 측정하지 않았다.
+- The compiler review covered object boundaries in JSON and YAML, scalar types, BPM and Unit inheritance, exact timing, and Rhythm DSL expansion limits. Temporary files exercised YAML aliases and merges, UTF-8 BOMs, CRLF, and rejection of multiple YAML documents.
+- The time and layout review covered active IDs across repeats, shared rectangle boundaries, frame selection at the requested start, and frame counts for explicit end times.
+- The render review traced frame ranges passed to fframes, progress against the original score, SVG caching, and PNG and MP4 staging and replacement. On Windows, switching between Arial and Courier New changed decoded title pixels in both formats. A score of one hour and 0.5 seconds exceeded the documented full-score limit even for a preview at 0 seconds or a 0.1-second excerpt.
+- The CLI and package review covered shared settings, format selection, public API feature gates, Cargo settings, documentation, and license declarations.
+- On Windows x64 with FFmpeg 9, `cargo test --offline --locked --features render -- --include-ignored` passed 57 tests, `cargo test --offline --locked` passed 33, and `cargo test --offline --locked --no-default-features` passed 29. Counts include doctests.
+- Linux, macOS, and systems without system fonts were outside this test run. It did not measure render time or memory use for the largest score.

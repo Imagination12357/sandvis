@@ -1,39 +1,37 @@
-# SandVis 하드코딩 옵션 보고서
+# SandVis defaults and limits
 
-초기 조사 기준 커밋은 `9dbdc2c`입니다. 사용자가 체감하는 고정값은 대부분 렌더러에 모여 있습니다. 특히 해상도와 FPS는 화면 크기, 배치, 프레임 수, 최대 재생 시간에 함께 연결됩니다. CLI와 컴파일러에는 동일한 입력 한도가 따로 선언돼 있습니다.
+The original survey started at commit `9dbdc2c`. Most visible defaults live in the renderer. Resolution determines the canvas size, and FPS determines how many frames the renderer can generate for a one-hour score.
 
-## 1. 영상 출력과 스타일
+## Output and style
 
-| 항목 | 현재 값 | 영향과 근거 |
+| Item | Default or limit | Behavior |
 |---|---|---|
-| 해상도·FPS | 기본 `1920×1080`, `30fps` | 해상도는 `1280×720`, `1920×1080`, `2560×1440`, `3840×2160` 중에서, FPS는 `24`, `25`, `30`, `50`, `60` 중에서 선택합니다. CLI와 설정 파일 모두 20가지 조합을 지원합니다. [렌더 설정](../README.md#render-settings) |
-| 영상 길이 | 선택한 FPS에서 최대 1시간 | 입력 스코어가 유효해도 이 한도를 넘으면 영상 출력을 거부합니다. [프레임 수 검증](../src/render.rs#L763) |
-| 구간 렌더 | `--start` 기본 `0`초, `--end` 기본 스코어 끝 | 시작 시각에 보이는 프레임부터 종료 시각 전에 시작하는 프레임까지 출력합니다. 진행률은 스코어 전체 길이를 기준으로 계산합니다. [프레임 범위 계산](../src/time.rs#L78) |
-| 포맷·인코더 | 영상 `.mp4`, `libx264` 우선 | `libx264`를 찾지 못하면 `fframes`가 해당 코덱의 기본 인코더를 시도합니다. `yuv420p`, 색 변환 `BT.601`, GOP `24`, 비트레이트 미지정은 `fframes` 1.4.0의 기본 설정입니다. [출력 경로 검증](../src/render.rs#L497) · [인코더 설정](../src/render.rs#L566) |
-| PNG 미리보기 | `--at` 기본 `0`초, `.png` | 선택한 FPS에서 지정 시각에 표시되는 프레임을 저장합니다. 입력 시각은 스코어 시작부터 종료 직전까지입니다. [프레임 선택](../src/time.rs#L57) · [PNG 출력](../src/render.rs#L429) |
-| 캔버스·아일랜드 패딩 | 캔버스 네 방향 `64px`. 제목 아래 `16px`, Tempo–Unit 위 `16px`, 진행 막대 위 `28px`. 나머지 아일랜드 방향은 `0px` | `canvas`와 각 아일랜드에서 `padding`이나 방향별 `padding_*`로 바꿀 수 있습니다. 서로 마주 보는 패딩을 더하며 숨긴 아일랜드는 공간을 차지하지 않습니다. [렌더 설정](../README.md#render-settings) · [배치 영역](../src/render.rs#L668) |
-| 배경·강조 색 | 기본 배경 `#101722`, 활성 `#f2c763`, 비활성 `#34445a`, 비활성 글자 `#f5f6f7` | 캔버스 배경색과 샌드위치의 타일·숫자·테두리 색은 설정 파일로 바꿀 수 있습니다. [팔레트](../src/render.rs#L31) · [샌드위치 색 적용](../src/render.rs#L1009) |
-| 글꼴 | 기본 제목·Tempo–Unit `Arial, sans-serif`, 타일 숫자 `Arial` | 루트 `font_family`에 실행 환경에 설치된 패밀리 이름을 주면 세 텍스트에 공통으로 적용합니다. 지정한 글꼴이 비어 있거나 검색되지 않으면 출력 전에 오류를 냅니다. [렌더 옵션](../src/render.rs#L145) · [글꼴 검증](../src/render.rs#L763) |
-| 테두리·숫자 | 테두리 최대 기본 `2px`, 숫자 최대 기본 `24px` | `islands.sandwich`의 `max_border_width`, `border_color`, `max_label_font_size`로 바꿀 수 있습니다. 테두리 두께는 짧은 변의 25% 이하이며 `0`이면 숨겨집니다. 숫자 크기는 타일 높이의 55%와 `너비 ÷ (자릿수 + 1)`로도 제한하며 `10px` 미만이면 숨깁니다. 기준선은 중앙에서 글자 크기의 35%만큼 내립니다. `--no-tile-labels`와 `show_tile_labels = false`는 모든 숫자를 숨깁니다. [테두리와 숫자 배치](../src/render.rs#L1009) |
-| 진행 막대 | 내용 높이 `12px`, 채움색 `#f2c763`, 트랙색 `#34445a` | 기본 배치에서 막대 아래쪽은 캔버스 하단으로부터 `64px` 위에 놓입니다. `islands.progress_bar`의 `height`, `fill_color`, `track_color`로 각각 바꿀 수 있습니다. 기본으로 숨기며 `--show-progress-bar` 또는 `islands.progress_bar.show = true`로 표시합니다. [진행 막대](../src/render.rs#L1056) |
-| 제목 아일랜드 | 내용 높이 `40px`, 글자 `32px`, 색 `#f5f6f7` | `islands.title`의 `height`, `font_size`, `text_color`로 바꿀 수 있습니다. 텍스트는 가운데 배치하며 영역을 넘으면 잘립니다. 기준선은 세로 중앙에서 글자 크기의 37.5%만큼 내립니다. `--no-title`이나 `islands.title.show = false`로 숨길 수 있습니다. [제목 렌더링](../src/render.rs#L929) |
-| Tempo–Unit 아일랜드 | 내용 높이 `32px`, 글자 `22px`, 색 `#f5f6f7` | `islands.tempo_unit`의 `height`, `font_size`, `text_color`로 바꿀 수 있습니다. 음표와 글자는 같은 색을 쓰고 함께 확대·축소합니다. 기본 크기에서 음표 머리는 `10×6px`, 줄기는 길이 `15px`·두께 `2px`이며 글자와 `7px` 간격을 둡니다. 두 항목을 기본으로 숨기며 `--show-tempo`와 `--show-unit` 또는 `show_tempo`와 `show_unit`으로 각각 표시합니다. [Tempo–Unit 렌더링](../src/render.rs#L950) |
+| Resolution and FPS | `1920x1080` at `30` fps | Choose `1280x720`, `1920x1080`, `2560x1440`, or `3840x2160` and `24`, `25`, `30`, `50`, or `60` fps. All 20 combinations are available through the CLI and config file. [Render settings](../README.md#render-settings) |
+| Score duration | One hour at the selected FPS | A score above the limit fails even when requesting only an excerpt or a preview. [Frame count check](../src/render.rs#L763) |
+| Video excerpts | `--start` defaults to 0 seconds. `--end` defaults to the score end. | The excerpt starts with the frame visible at the start time. An end before the score ends excludes frames starting at or after that time. Progress is measured against the full score. [Frame range](../src/time.rs#L78) |
+| Video format and encoder | MP4, with `libx264` preferred | If `libx264` is unavailable, fframes tries the default encoder for the codec. fframes 1.4.0 defaults to `yuv420p`, a BT.601 color matrix, a GOP of 24 frames, and no explicit bitrate. [Output path check](../src/render.rs#L497) · [Encoder setup](../src/render.rs#L566) |
+| PNG preview | `--at` defaults to 0 seconds. | Saves the frame visible at that time at the selected FPS. The timestamp must fall before the score ends. [Frame selection](../src/time.rs#L57) · [PNG output](../src/render.rs#L429) |
+| Canvas and island padding | Canvas `64px` on every side. Title bottom `16px`, Tempo–Unit top `16px`, progress bar top `28px`. Other island sides default to `0px`. | Use `padding` or a directional `padding_*` key on `canvas` or an island. Adjacent islands add their facing padding. Hidden islands take up no space. [Render settings](../README.md#render-settings) · [Layout](../src/render.rs#L668) |
+| Background and tile colors | Background `#101722`, active fill `#f2c763`, inactive fill `#34445a`, inactive text `#f5f6f7` | The config file can set the canvas color and the sandwich fill, label, and border colors. [Palette](../src/render.rs#L31) · [Tile colors](../src/render.rs#L1009) |
+| Fonts | Title and Tempo–Unit use `Arial, sans-serif`. Tile labels use `Arial`. | Set the top-level `font_family` to an installed family to use it for all three. An empty or unavailable name causes an error before output. [Options](../src/render.rs#L145) · [Font validation](../src/render.rs#L763) |
+| Tile borders and labels | Border width up to `2px`. Label size up to `24px`. | Set `max_border_width`, `border_color`, and `max_label_font_size` under `islands.sandwich`. Border width cannot exceed a quarter of the tile's shorter side. Use `0` to hide borders. Labels also fit within 55% of the tile height and the tile width divided by the digit count plus one. The renderer skips labels below `10px` and places the baseline 35% of the font size below center. Use `--no-tile-labels` or `show_tile_labels = false` to hide all labels. [Tile rendering](../src/render.rs#L1009) |
+| Progress bar | Height `12px`, fill `#f2c763`, track `#34445a` | The bar ends `64px` above the bottom of the canvas by default. Set `height`, `fill_color`, and `track_color` under `islands.progress_bar`. Use `--show-progress-bar` or `islands.progress_bar.show = true` to display it. [Progress bar](../src/render.rs#L1056) |
+| Title | Height `40px`, font size `32px`, color `#f5f6f7` | Set `height`, `font_size`, and `text_color` under `islands.title`. The renderer centers one line, clips overflow, and places the baseline 37.5% of the font size below the vertical center. Use `--no-title` or `islands.title.show = false` to hide it. [Title rendering](../src/render.rs#L929) |
+| Tempo–Unit | Height `32px`, font size `22px`, color `#f5f6f7` | Set `height`, `font_size`, and `text_color` under `islands.tempo_unit`. The note and text scale together and share a color. At the default size, the notehead is `10x6px`, the stem is `15px` long and `2px` thick, and the note sits `7px` from the text. Both values are hidden by default. Turn them on independently with `--show-tempo` and `--show-unit`, or with `show_tempo` and `show_unit`. [Tempo–Unit rendering](../src/render.rs#L950) |
 
-CPU 백엔드는 워커마다 글자 캐시 용량을 `1024`개로 설정합니다. 제목을 표시하면 워커별 `64 MiB` 정적 픽셀 캐시에서 제목이 한 자리를 예약하고, 나머지는 샌드위치에 사용합니다. 병렬도는 `FFRAMES_NUM_THREADS` 환경 변수로 바꿀 수 있고, 미지정 시 Rayon 스레드 수를 사용합니다.
+Each CPU worker has a text cache of 1,024 entries and a 64 MiB cache for static pixels. A visible title reserves one slot in the static cache. The sandwich can use the other slots. Set `FFRAMES_NUM_THREADS` to control the worker count. By default fframes uses the Rayon thread count.
 
-## 2. 입력과 자원 제한
+## Input and resource limits
 
-| 위치 | 고정값 | 확인한 점 |
+| Area | Limit | Notes |
 |---|---|---|
-| CLI·컴파일러 | JSON·YAML 입력 최대 `16 MiB` | 두 파일에 같은 값이 따로 선언돼 있습니다. 한쪽만 변경하면 CLI와 라이브러리가 받아들이는 입력 크기가 달라질 수 있습니다. [CLI](../src/main.rs#L277) · [컴파일러](../src/compiler.rs#L16) |
-| Rhythm 파서 | 트리 깊이 `128`, Score 전체의 전개 노드 `1,000,000`개 | 실제 깊이·노드 한도와 오류 메시지에 표시하는 숫자가 따로 적혀 있습니다. [Rhythm 제한과 메시지](../src/rhythm.rs#L142) |
-| 컴파일러 | Scene당 반복 최대 `2^53`, BPM 유효숫자 `512`자리, 정규화한 십진 지수 절댓값 `1024` | 입력 형식의 문법을 만족해도 적용되는 구현 한도입니다. [반복 한도](../src/compiler.rs#L463) · [BPM 검사](../src/compiler.rs#L560) |
-| 정확한 타임라인 | 분자·분모 각각 `16,384`비트, Score당 저장하는 유리수의 정수 데이터 합계 `16 MiB` | 서로 다른 BPM이 누적되면서 분모와 저장량이 커지는 것을 제한합니다. `16 MiB`는 정수의 비트 수 합계이며 실제 메모리 사용량과는 다릅니다. [타임라인 제한](../src/compiler.rs#L121) |
+| CLI and compiler | `16 MiB` of JSON or YAML input | Each declares the same limit separately. Changing one can make the CLI and library accept different input sizes. [CLI](../src/main.rs#L277) · [Compiler](../src/compiler.rs#L16) |
+| Rhythm parser | Depth `128` and `1,000,000` expanded nodes per score | The parser limits and the numbers in diagnostics are declared separately. [Rhythm limits](../src/rhythm.rs#L142) |
+| Compiler | `2^53` repeats per Scene, `512` significant digits of BPM, and an absolute normalized decimal exponent of `1024` | These limits apply even to syntactically valid input. [Repeat limit](../src/compiler.rs#L463) · [BPM validation](../src/compiler.rs#L560) |
+| Exact timeline | `16,384` bits each for a numerator and denominator, `16 MiB` of stored rational integer data per score | Different BPM values can increase denominators and storage as durations accumulate. The total measures integer bits and excludes memory overhead. [Timeline limits](../src/compiler.rs#L121) |
 
-## 3. 이미 선택 가능한 정책과 스펙 규칙
+## Output policy and score rules
 
-덮어쓰기와 백엔드 로그는 Rust의 `RenderOptions`로 선택할 수 있습니다. CLI는 기본적으로 기존 파일을 보존하고 백엔드 진행 로그를 숨깁니다. Rust의 기본 옵션도 기존 파일을 보존합니다. 성공적으로 출력을 만든 뒤 기존 파일을 교체하려면 `overwrite`를 켭니다. 임시 디렉터리 접두사 `.sandvis-`와 파일명 `video.mp4`와 `preview.png`는 저장 처리에 쓰이는 내부 이름입니다. [렌더 옵션과 저장 정책](../src/render.rs#L145) · [CLI 설정](../src/main.rs#L95)
+Rust callers control output replacement and backend logging through `RenderOptions`. The CLI hides backend progress logs, and both interfaces preserve existing files by default. Enable overwrite to replace the destination after successful rendering. The renderer stages output under a `.sandvis-` directory as `video.mp4` or `preview.png`. [Render options](../src/render.rs#L145) · [CLI configuration](../src/main.rs#L95)
 
-`repeat` 생략 시 `1`, 4분음표 기준 BPM, Root와 Leaves의 ID 규칙, 무음 출력은 스펙이 정의한 동작입니다. `ceil(길이 × FPS)`와 정확한 프레임 시각 조회는 현재 구현에서 프레임 수와 활성 상태를 맞추는 규칙입니다. [Scene 속성](../SPEC.md#L171) · [ID 모델](../SPEC.md#L796) · [프레임 시간 계산](../src/time.rs#L46)
-
-가장 작은 정리 대상은 중복된 `16 MiB`와 오류 메시지의 숫자입니다. 사용자 설정을 논의할 때는 해상도·FPS 같은 영상 프리셋과 색·여백·글자 같은 스타일을 각각 결정할 수 있습니다.
+The specification defines a default repeat count of 1, BPM measured in quarter notes, Root and Leaf ID rules, and silent output. The implementation uses `ceil(duration × FPS)` frames and exact sample times to select active Nodes. [Scene properties](../SPEC.md#22-scene-properties) · [ID model](../SPEC.md#7-id-model) · [Frame timing](../src/time.rs#L46)

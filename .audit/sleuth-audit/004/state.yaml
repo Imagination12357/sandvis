@@ -8,51 +8,51 @@ scope:
   exclude: [.git, .audit, .personal_test, target, "dependency internals outside integration contracts", "remote metadata"]
   focus_since: ab3c9ad
 coverage:
-  - unit: "컴파일러, JSON/YAML, Rhythm DSL, 컴파일러 테스트"
+  - unit: "Compiler, JSON and YAML, Rhythm DSL, and compiler tests"
     status: reviewed
-    note: "JSON/YAML 객체 경계, 스칼라 타입과 상속, YAML BPM 원문 위치, 정확한 유리수 누적, DSL 깊이·확장 및 렌더와 공유하는 노드 ID를 추적했다."
-  - unit: "시간·프레임 선택, 레이아웃 및 해당 테스트"
+    note: "Traced JSON and YAML object boundaries, scalar types and inheritance, the source span of YAML BPM values, exact rational accumulation, DSL depth and expansion, and Node IDs shared with rendering."
+  - unit: "Time and frame selection, layout, and their tests"
     status: reviewed
-    note: "공개 f64 조회와 정확한 프레임 시간의 경계, 범위의 시작·끝 선택, 반복 시 활성 ID, 공유 좌표와 잘못된 viewport 검증을 확인했다."
-  - unit: "PNG·MP4, 출력 설치, 폰트, 캐시, 렌더러 테스트와 프로파일 fixture"
+    note: "Checked boundaries in the public f64 lookup and exact frame timing, start and end selection, active IDs across repetitions, shared coordinates, and invalid viewport handling."
+  - unit: "PNG and MP4, output replacement, fonts, caches, renderer tests, and profiling fixture"
     status: reviewed
-    note: "렌더 타깃별 확장자, 프레임 선택에서 fframes로 넘기는 범위, 임시 출력과 교체, 글꼴 검증·적용, SVG 캐시와 프로파일 fixture 구조를 확인했다. Windows와 로컬 FFmpeg 9로 cargo test --offline --locked --features render -- --include-ignored를 실행해 57개가 통과했다. Linux·macOS, 최대 규모 악보의 지연·메모리, 시스템 글꼴 없는 환경은 이번 검증에서 실행하지 않았다."
-  - unit: "CLI, 공개 모듈, 패키지, 문서, 라이선스 및 CLI 테스트"
+    note: "Checked output extensions, the selected frame range passed to fframes, temporary output and replacement, font validation and use, the SVG cache, and the profiling fixture. On Windows with FFmpeg 9, cargo test --offline --locked --features render -- --include-ignored passed 57 tests. This run omitted Linux and macOS, maximum-size performance measurements, and systems without installed fonts."
+  - unit: "CLI, public modules, package, docs, licenses, and CLI tests"
     status: reviewed
-    note: "render/preview 공통 설정, 확장자·표준 입력 형식 선택, 기존 출력 보호, 오류와 표준 출력, 공개 함수의 feature 게이트, 패키지 라이선스 표기와 README/SPEC 계약을 대조했다. cargo test --offline --locked는 33개, cargo test --offline --locked --no-default-features는 29개가 Windows에서 통과했다. 원격 레포 메타데이터는 범위 밖이다."
+    note: "Compared render and preview settings, extension and stdin format selection, existing output protection, diagnostics and stdout, feature gates, package licenses, and README and SPEC contracts. On Windows, cargo test --offline --locked passed 33 tests and cargo test --offline --locked --no-default-features passed 29. Remote metadata was outside the scope."
 findings:
   - id: SA-004-001
-    title: "표시된 악보 길이에서 마지막 프레임이 포함되는 동작"
+    title: "The last frame is included at the reported score duration"
     location: "src/time.rs:61-67,78-98; src/render.rs:418-432; README.md:24-30"
     confidence: disproven
     severity: null
-    condition: "정확한 악보 길이가 프레임 경계를 미세하게 초과하나 공개 f64 길이가 프레임 타임스탬프와 같게 반올림되고, 사용자가 그 시각을 --end로 명시한다."
-    impact: "공개 악보 길이와 같은 끝은 실제 악보 끝을 뜻하므로 마지막 프레임이 포함된다."
-    evidence: "BPM 149.99999999999999999, rhythm 1, unit 1/16을 30fps로 렌더한 결과 전체와 --end 0.1은 각각 4프레임, --end 0.09999999999999999는 3프레임이었다. 구간 렌더링 도입 커밋 0db34ab의 src/time.rs:173-188은 명시적 끝에 score.duration_seconds()를 넘기면 실제 마지막 프레임을 포함한다고 단언한다. 사용자는 이 규칙을 A1로 확정했다."
+    condition: "The exact score duration lies just beyond a frame boundary but its public f64 value rounds to the frame timestamp, which the caller passes to --end."
+    impact: "An end equal to the reported duration means the actual score end and includes the last frame."
+    evidence: "At 30 fps with BPM 149.99999999999999999, Rhythm 1, and Unit 1/16, the full render and --end 0.1 each produced four frames. --end 0.09999999999999999 produced three. In commit 0db34ab, src/time.rs:173-188 checks that score.duration_seconds() as the explicit end includes the actual last frame. The project owner selected this rule as option A1."
     history:
-      - "confirmed / minor에서 disproven으로 재분류. 최초 보고서의 배타적 종료 해석에서 악보 끝 예외가 빠졌다."
+      - "Reclassified from confirmed and minor to disproven. The first report applied the exclusive-end rule without the score-end exception."
   - id: SA-004-002
-    title: "YAML의 양의 십진수 BPM을 JSON 숫자 문법으로 제한함"
+    title: "YAML decimal BPM values are restricted to JSON number syntax"
     location: "src/compiler.rs:359-392; SPEC.md:178-186"
     confidence: confirmed
     severity: minor
-    condition: "YAML score의 bpm에 +120.5, 120. 또는 .5와 같은 따옴표 없는 양의 십진수를 쓴다."
-    impact: "스펙에서 안내하는 양의 십진수 BPM이 거부되며, 입력이 이미 따옴표 없는 수인데도 그 형식을 쓰라는 메시지를 받는다."
-    evidence: "동일한 720p PNG 프리뷰에서 120.5, 1.20e2를 넣으면 성공했다. +120.5, 120., .5와 0120은 exit 1 및 bpm must be an unquoted decimal number였다. yaml_bpm_literal은 Serde가 f64로 읽은 원문을 JSON RawValue 문법으로 다시 검사한다. YAML 1.2.2 Core Schema는 이 십진 표기를 허용한다."
+    condition: "Set bpm in a YAML score to an unquoted positive decimal such as +120.5, 120., or .5."
+    impact: "A positive decimal allowed by the specification is rejected, with an error asking for the syntax already used."
+    evidence: "In the same 720p PNG preview, 120.5 and 1.20e2 succeeded. +120.5, 120., .5, and 0120 exited with status 1 and bpm must be an unquoted decimal number. yaml_bpm_literal rechecks the spelling that Serde read as f64 against JSON RawValue grammar. YAML 1.2.2 Core Schema permits these decimal forms."
   - id: SA-004-003
-    title: "PNG 프리뷰 추가로 기존 입력 덮어쓰기 방지가 빠졌다는 의심"
+    title: "Suspected regression in input overwrite protection with PNG previews"
     location: "src/main.rs:109-139; src/render.rs:380-405,474-482"
     confidence: disproven
     severity: null
-    condition: "악보 JSON을 source.png에 저장하고 preview source.png -o source.png --overwrite를 실행한다."
-    impact: "공통 CLI 출력 경로 검사가 종료 코드 1로 거부해 악보를 보존했다."
-    evidence: "임시 score 파일에서 실행했고 출력과 입력이 동일하다는 오류 및 원본 JSON 보존을 확인했다. 기존 MP4 입력·설정 충돌 회귀 테스트도 통과했다."
+    condition: "Save a JSON score as source.png and run preview source.png -o source.png --overwrite."
+    impact: "The shared CLI path check returns status 1 and preserves the score."
+    evidence: "A temporary-file reproduction confirmed the matching-path error and preserved the original JSON. The MP4 input and config collision tests passed."
   - id: SA-004-004
-    title: "YAML 설정의 중복 키가 JSON Value 변환 중 유실된다는 의심"
+    title: "Suspected loss of duplicate YAML keys during conversion to JSON Value"
     location: "src/main.rs:225-266"
     confidence: disproven
     severity: null
-    condition: "YAML 설정에서 resolution을 두 번 지정한다."
-    impact: "serde-saphyr가 Value가 만들어지기 전에 중복을 거부했다."
-    evidence: "임시 YAML 설정에 resolution을 두 번 지정해 preview를 실행했다. 종료 코드 1과 duplicate mapping key: resolution을 확인했다. 기존 CLI의 중첩 객체 검사 테스트도 통과했다."
+    condition: "Set resolution twice in YAML render settings."
+    impact: "serde-saphyr rejects the duplicate before creating a Value."
+    evidence: "Preview with a temporary config containing two resolution keys returned status 1 and duplicate mapping key: resolution. The existing nested config object checks also passed."
 retired_findings: {}

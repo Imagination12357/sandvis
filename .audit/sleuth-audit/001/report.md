@@ -1,39 +1,39 @@
 # SandVis Sleuth Audit SA-001
 
-- 상태는 Complete입니다.
-- 기준은 `bc96a942933d4e198adcf4d562a86228c63fa1a0`이며, 감사 시작 시 작업 트리는 깨끗했습니다.
-- 추적된 소스, 테스트, Cargo 설정, 스펙과 저장소 문서를 검토했습니다. 생성된 `target/`, `.audit/`, Git 내부 파일, 외부 의존성 소스와 원격 메타데이터는 범위에서 제외했습니다.
+- Status is Complete.
+- The baseline was `bc96a942933d4e198adcf4d562a86228c63fa1a0`. The working tree was clean at the start.
+- The review covered tracked source, tests, Cargo configuration, the specification, and repository documentation. Generated `target/` files, `.audit/`, Git internals, dependency source, and remote metadata were outside its scope.
 
-## 요약
+## Summary
 
-확인된 결함은 2건입니다. **Important (Should Fix)** 1건과 **Minor (Nice to Have)** 1건입니다. 별도 검증에서 결함이 아닌 것으로 확인한 항목은 1건입니다.
+The audit confirmed two defects, one Important (Should Fix) and one Minor (Nice to Have). A separate check ruled out one suspected defect.
 
-## 확인된 결함
+## Confirmed defects
 
-### SA-001-001 — 프레임이 박자 경계에서 이전 구간을 선택함
+### SA-001-001. Frames select the preceding interval at beat boundaries
 
-- **심각도 / 확신도** · Important (Should Fix) / Confirmed
-- **위치** · `src/time.rs:20-36`, `src/time.rs:56-65`, `src/compiler.rs:206-219`, `src/compiler.rs:278-285`
-- **조건** · BPM 150, Unit `1/16`인 Score를 호출자가 30fps의 `frame_index / 30.0` 시각으로 조회합니다. 이 설정에서 Unit은 정확히 0.1초입니다.
-- **실패와 영향** · 길이 3인 첫 Scene을 두 번 재생한 뒤 다음 Scene으로 넘어가는 Score에서, 프레임 9는 `(Scene 0, 반복 1, Unit 0)`이어야 하지만 `(0, 0, 2)`를 반환합니다. 프레임 18은 `(1, 0, 0)`이어야 하지만 `(0, 1, 2)`를 반환합니다. 길이 4인 단일 Scene의 프레임 9에서도 Unit 3 대신 Unit 2가 선택됩니다.
-- **근거** · `SPEC.md:1013-1031`은 경계에서 다음 구간을 활성화하도록 규정합니다. 기준 라이브러리를 `cargo build --offline --locked --lib`로 빌드한 뒤, 임시 Rust 프로그램을 `rustc --edition 2024 - --extern sandvis=target/debug/libsandvis.rlib -L dependency=target/debug/deps`로 연결해 공개 API를 호출했습니다. 프레임 시각 `9 / 30.0`과 `18 / 30.0`은 각각 `0.29999999999999999`와 `0.59999999999999998`이지만, 컴파일된 경계는 `0.30000000000000004`와 `0.60000000000000009`였습니다. 반대로 0.1초짜리 Scene 10개의 누적 길이는 `0.99999999999999989`였습니다. 기존 시간 테스트는 일부 경계를 컴파일된 수치로부터 만들어 이 차이를 검사하지 않습니다. 프레임 시각을 사용해 Resolver를 직접 검증했으며, 이 기준 커밋에서 영상 출력은 구현 전입니다.
+- Severity and confidence are Important (Should Fix) and Confirmed.
+- Locations are `src/time.rs:20-36`, `src/time.rs:56-65`, `src/compiler.rs:206-219`, and `src/compiler.rs:278-285`.
+- The caller queries a Score at `frame_index / 30.0` with BPM 150 and Unit `1/16`. Each Unit lasts exactly 0.1 seconds.
+- In a Score that plays a three-Unit Scene twice before advancing, frame 9 should resolve to `(Scene 0, repetition 1, Unit 0)` but returns `(0, 0, 2)`. Frame 18 should resolve to `(1, 0, 0)` but returns `(0, 1, 2)`. In a single four-Unit Scene, frame 9 also selects Unit 2 instead of Unit 3.
+- `SPEC.md:1013-1031` requires the following interval to activate at a boundary. A temporary Rust program called the public API after building with `cargo build --offline --locked --lib` and linking with `rustc --edition 2024 - --extern sandvis=target/debug/libsandvis.rlib -L dependency=target/debug/deps`. The values for `9 / 30.0` and `18 / 30.0` were `0.29999999999999999` and `0.59999999999999998`, while the compiled boundaries were `0.30000000000000004` and `0.60000000000000009`. In the other direction, ten 0.1-second Scenes accumulated to `0.99999999999999989`. Tests deriving boundaries from compiled values miss this difference. The reproduction used frame times directly with the Resolver. The baseline predates video output.
 
-### SA-001-002 — JSON 배열을 Score 또는 Scene 객체로 수용함
+### SA-001-002. The compiler accepts JSON arrays in place of Score or Scene objects
 
-- **심각도 / 확신도** · Minor (Nice to Have) / Confirmed
-- **위치** · `src/compiler.rs:146-165`, `src/compiler.rs:190-197`, `src/compiler.rs:230-238`
-- **조건** · 최상위 Score나 `measures`의 원소에 객체 대신 필드 순서대로 값이 들어간 배열을 넘깁니다.
-- **실패와 영향** · 스펙에 어긋나는 입력을 오류로 돌려줘야 하지만 정상 컴파일합니다. 배열을 잘못 내보내는 상위 도구의 오류가 드러나지 않습니다.
-- **근거** · `SPEC.md:135-169`는 최상위 Score를 객체로 제시하고 `measures`의 각 원소를 Scene 객체로 정의합니다. 같은 임시 Rust 프로그램에서 `["demo",[{"rhythm":"1","bpm":120,"unit":"1/8"}]]`와 `{"measures":[["1",120,"1/8",1]]}`를 각각 전달했고, 둘 다 Scene 하나가 담긴 성공 결과를 얻었습니다. 두 `Deserialize` 구조체는 순서대로 값을 받는 입력도 허용하며, 호출부에서 JSON 컨테이너 형태를 검사하지 않습니다.
+- Severity and confidence are Minor (Nice to Have) and Confirmed.
+- Locations are `src/compiler.rs:146-165`, `src/compiler.rs:190-197`, and `src/compiler.rs:230-238`.
+- Pass a positional array in place of the top-level Score object or an object in `measures`.
+- Compilation succeeds with input that violates the specification, masking malformed output from upstream tools.
+- `SPEC.md:135-169` defines the Score and each `measures` entry as objects. The same Rust program submitted `["demo",[{"rhythm":"1","bpm":120,"unit":"1/8"}]]` and `{"measures":[["1",120,"1/8",1]]}`. Both compiled to a one-Scene Score. The two `Deserialize` structs accept positional values, and the caller does not check the JSON container type.
 
-## 결함이 아닌 것으로 확인한 항목
+## Ruled-out defects
 
-- **SA-001-003** · 여러 행에 걸치는 직사각형의 활성 Node ID가 중복될 수 있다는 가설을 검토했습니다. 컴파일러는 전체 `layer_span`을 가진 직사각형 하나를 생성하고, Resolver는 이 직사각형을 한 번 순회합니다. 기존 반복 테스트도 연장된 ID가 정확히 한 번 반환되는지 확인합니다. `src/compiler.rs:370-395`, `src/time.rs:38-42`
+- **SA-001-003.** The compiler emits one rectangle with the full `layer_span`, and the Resolver visits it once. An existing repeat test also checks that an extended Node ID is returned exactly once. `src/compiler.rs:370-395`, `src/time.rs:38-42`
 
-## 검토 범위와 한계
+## Scope and limits
 
-- Score Compiler에서 JSON 입력 형식, 상속, 길이와 ID 불변 조건, 직사각형 분해, 순서와 자원 제한을 검토했습니다. 최대 크기 입력에서의 메모리 사용량은 대형 할당이 필요한 검사라 측정하지 않았습니다.
-- Rhythm DSL에서 토큰 경계, 괄호와 최상위 구분자 오류, UTF-8 바이트 위치, 정수 전개와 깊이 제한을 검토했습니다.
-- Time Resolver와 Layout Resolver에서 시간 경계, 반복 ID 재사용, 조회 순서 독립성, 공통 픽셀 경계와 세로 연장, 빈 영역 오류를 검토했습니다.
-- Cargo 메타데이터, 공개 API, 공통 설명 문구와 구현 단계도 확인했습니다. CLI는 진입점 상태이고 렌더러는 아직 추가되지 않아 영상 파일을 대상으로 한 종단 간 테스트는 실행할 수 없었습니다.
-- `cargo test --offline --locked --quiet`에서 통합 테스트 18개와 문서 테스트 1개가 통과했습니다. 감사 중 빌드한 임시 재현 프로그램과 저장소의 기존 테스트는 별개입니다.
+- The Score Compiler review covered JSON shape, inheritance, length and ID invariants, rectangle decomposition, ordering, and resource limits. Measuring memory use for the largest input requires large allocations and was outside this run.
+- The Rhythm DSL review covered token boundaries, parentheses, top-level separators, UTF-8 byte offsets, integer expansion, and depth limits.
+- The Time and Layout Resolver review covered time boundaries, ID reuse across repetitions, query-order independence, shared pixel boundaries, vertical extension, and empty viewports.
+- The review also covered Cargo metadata, the public API, the shared project description, and implementation status. The baseline had a CLI entry point and no renderer, so video integration testing was unavailable.
+- `cargo test --offline --locked --quiet` passed 18 integration tests and one doctest. The temporary reproducer ran separately.

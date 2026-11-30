@@ -1,140 +1,140 @@
 # SandVis — Implementation Specification
 
-## 0. 프로젝트 개요
+## 0. Project overview
 
-### 0.1. 이름
+### 0.1. Name
 
-- 공식 이름: **SandVis**
-- 저장소명: `sandvis`
-- Rust 라이브러리 크레이트명: `sandvis`
-- CLI 실행 파일명: `sandvis`
+- Official name: **SandVis**
+- Repository: `sandvis`
+- Rust library crate: `sandvis`
+- CLI executable: `sandvis`
 
-대소문자를 구분하지 않는 환경이나 소문자 이름이 요구되는 환경에서는 `sandvis`를 사용한다.
+Use the lowercase name in case-insensitive contexts or where lowercase names are required.
 
-### 0.2. 목적
+### 0.2. Purpose
 
-SandVis는 음악의 계층적 박절 구조(Hierarchical Metrical Structure)를 시각화한 무음 비디오를 생성하는 Rust 기반 도구다.
+SandVis is a Rust tool that turns hierarchical musical meter into silent video.
 
-음악의 시간 구조를 여러 단계의 구간 분할로 표현하고, 각 시점에 해당하는 구간을 하이라이트한다.
+It divides musical time into layers and highlights the divisions active at each instant.
 
-일반적인 오디오 비주얼라이저와 달리 파형, 주파수, 음량 등을 분석하지 않는다.
+It works without analyzing audio waveforms, frequencies, or volume.
 
-사용자가 명시적으로 작성한 음악 구조를 그대로 시각화하는 것이 목적이다.
+The video follows the musical structure the user writes.
 
-이 도구는 다음 두 가지 형태로 사용할 수 있어야 한다.
+SandVis has two interfaces.
 
-1. **Rust 라이브러리:** 다른 Rust 프로그램에서 입력 파싱, 컴파일, 시간 해석, 레이아웃 계산, 비디오 생성을 호출할 수 있어야 한다.
-2. **CLI:** 명령행에서 JSON 또는 YAML 입력을 받아 비디오 파일을 생성할 수 있어야 한다.
+1. **Rust library** for parsing, compilation, time resolution, layout, and video generation from Rust programs.
+2. **CLI** for generating video from JSON or YAML scores.
 
-CLI는 라이브러리 기능을 호출하는 얇은 인터페이스로 구현한다. 핵심 기능이 CLI에 종속되어서는 안 된다.
+The CLI calls the library. The library provides the core features independently.
 
-### 0.3. 핵심 설계 철학
+### 0.3. Design principles
 
 **Dumb on purpose.**
 
-SandVis는 사용자가 명시한 구조를 임의로 추론하거나 최적화하지 않는다.
+SandVis preserves the structure the user writes, including divisions it could infer or simplify.
 
-특히 다음 원칙을 준수한다.
+The following rules make that explicit.
 
-- 별개로 작성된 Rhythm은 서로 독립적으로 취급한다.
-- 동일한 구조나 직사각형이 여러 Rhythm에서 발견되더라도 자동 병합하지 않는다.
-- 명시적으로 작성한 Group을 임의로 제거하거나 재구성하지 않는다.
-- 박자 구조, 계층 깊이, Rhythm의 개수 등을 자동 추론하지 않는다.
-- 의미가 불명확하거나 불변 조건을 위반하는 입력은 조용히 보정하지 않고 오류를 반환한다.
-- 사용자가 선택한 계층 구조를 가능한 한 그대로 보존한다.
-- Root와 Leaves만 명시적으로 공유하며, 그 외의 구조는 Rhythm별로 독립적이다.
+- Treat each written Rhythm independently.
+- Keep matching structures or rectangles in separate Rhythms distinct.
+- Preserve explicit Groups and their nesting.
+- Use the written structure to determine meter, depth, and Rhythm count.
+- Reject ambiguous input and invariant violations with an error.
+- Preserve the user's hierarchy wherever possible.
+- Share only the Root and Leaves. Each Rhythm owns its other structures.
 
-성능 최적화는 이러한 의미론적 계약을 변경하지 않는 범위에서만 허용한다.
+Performance optimizations must preserve these rules.
 
 ---
 
-# 1. 핵심 개념
+# 1. Core concepts
 
 ## 1.1. Score
 
-Score는 비디오로 렌더링할 전체 음악 구조를 나타낸다.
+A Score represents the musical structure of the entire video.
 
-Score는 순서가 있는 Scene들의 집합이다.
+It contains an ordered sequence of Scenes.
 
-스코어의 `measures` 시퀀스가 이 Scene들의 순서를 정의한다.
+The Score's `measures` sequence defines the order.
 
-Score는 오디오 파일이나 음표의 실제 음높이를 포함하지 않는다.
+Scores contain no audio files or pitched notes.
 
 ## 1.2. Scene
 
-**Scene은 스코어의 `measures` 시퀀스에 포함된 객체 하나와 정확히 대응한다.**
+**Each object in the Score's `measures` sequence defines exactly one Scene.**
 
-Scene은 다음 요소를 갖는다.
+A Scene has these elements.
 
-- 하나 이상의 Rhythm
-- 공통 Root
-- 공통 Leaves
+- One or more Rhythms
+- A shared Root
+- Shared Leaves
 - BPM
 - Unit
 - Repeat
 
-Scene은 하나의 독립적인 시간 구간이다.
+Each Scene occupies a distinct time interval.
 
-Scene마다 별도의 Scene ID가 부여된다.
+Each Scene gets its own Scene ID.
 
-Scene은 반드시 전통적 의미의 한 마디와 일치할 필요가 없다. `measures`라는 이름은 입력 포맷에서 사용하는 이름이며, 내부적으로는 Scene이라는 개념을 사용한다.
+A Scene can span more or less than one conventional measure. The input field is named `measures`, and the internal model calls its entries Scenes.
 
-서로 다른 `measures` 객체는 내용이 완전히 같더라도 별개의 Scene이다.
+Two entries in `measures` define separate Scenes even when their contents match.
 
-반면 `repeat`는 같은 Scene의 재생을 반복하는 것이므로 새로운 Scene을 생성하지 않는다.
+The `repeat` count replays the same Scene and keeps its ID.
 
 ## 1.3. Rhythm
 
-Rhythm은 한 Scene 내부에서 특정 시간 구간을 계층적으로 분할하는 방법이다.
+A Rhythm describes how to divide a Scene's time interval into layers.
 
-하나의 Scene은 여러 Rhythm을 포함할 수 있다.
+A Scene may contain several Rhythms.
 
-모든 Rhythm은 다음 조건을 만족해야 한다.
+Rhythms follow these rules.
 
-1. 각각 독립적인 트리 구조를 가진다.
-2. 같은 Scene의 모든 Rhythm은 총길이가 동일하다.
-3. 같은 기본 Unit 시간축을 공유한다.
-4. 같은 Root와 Leaves를 공유한다.
-5. 중간 분할 구조는 서로 공유하지 않는다.
+1. Each Rhythm has its own tree.
+2. All Rhythms in a Scene have the same total length.
+3. They share the same Unit timeline.
+4. They share the Root and Leaves.
+5. Each Rhythm owns its intermediate divisions.
 
-Rhythm의 순서는 입력 문자열에 작성된 순서를 따른다.
+The input string determines Rhythm order.
 
-시각화에서는 첫 번째 Rhythm을 위쪽에, 마지막 Rhythm을 아래쪽에 배치한다.
+Draw the first Rhythm at the top and the last at the bottom.
 
 ## 1.4. Unit
 
-Unit은 모든 Rhythm이 공통으로 사용하는 최소 시간 단위다.
+A Unit is the smallest time division shared by all Rhythms.
 
-각 Leaf는 정확히 하나의 Unit을 차지한다.
+Each Leaf occupies exactly one Unit.
 
-모든 Leaf의 시간 길이는 동일하다.
+All Leaves have the same duration.
 
-Unit의 실제 시간 길이는 Scene의 BPM과 `unit` 속성으로 결정된다.
+The Scene's BPM and `unit` determine that duration.
 
-## 1.5. Root와 Leaves
+## 1.5. Root and Leaves
 
-Scene의 총 Unit 개수를 \(L\)이라고 하자.
+Let \(L\) be the Scene's length in Units.
 
-Scene은 항상 다음 두 공통 계층을 가진다.
+Every Scene has two shared layers.
 
-- Root: 길이 \(L\)인 하나의 구간
-- Leaves: 길이 1인 \(L\)개의 구간
+- Root, one interval of length \(L\)
+- Leaves, \(L\) intervals of length 1
 
-Root는 시각화의 최상단에 배치한다.
+Draw the Root on the top layer.
 
-Leaves는 시각화의 최하단에 배치한다.
+Draw the Leaves on the bottom layer.
 
-이 두 계층은 **Scene에 속한 모든 Rhythm이 공유하는 불가침 영역**이다.
+**All Rhythms in the Scene share these two layers.**
 
-Rhythm 내부의 노드가 Root나 Leaves를 대체하거나 병합해서는 안 된다.
+Keep these layers separate from Rhythm nodes.
 
 ---
 
-# 2. 입력 형식
+# 2. Input format
 
-## 2.1. 스코어 구조
+## 2.1. Score structure
 
-입력 파일은 JSON 또는 YAML이다. YAML 파일은 `.yaml` 또는 `.yml` 확장자를 사용한다. 두 형식은 같은 스코어 구조를 따르며, 다음은 JSON 예시다.
+JSON and YAML scores use the same structure. Use the `.yaml` or `.yml` extension for a YAML file. The example below uses JSON.
 
 ```json
 {
@@ -158,66 +158,66 @@ Rhythm 내부의 노드가 Root나 Leaves를 대체하거나 병합해서는 안
 }
 ```
 
-`title`은 선택적 메타데이터다.
+The `title` field is optional metadata.
 
-`measures`는 필수이며 비어 있어서는 안 된다.
+The `measures` sequence is required and must contain at least one entry.
 
-`measures`의 각 원소는 Scene 객체다.
+Each entry in `measures` is a Scene object.
 
-각 Scene은 반드시 `rhythm` 문자열을 포함해야 한다.
+Every Scene must contain a `rhythm` string.
 
-## 2.2. Scene 속성
+## 2.2. Scene properties
 
-| 속성 | 타입 | 필수 여부 | 상속 | 의미 |
+| Property | Type | Required | Inherited | Meaning |
 |---|---|---|---|---|
-| `rhythm` | String | 필수 | 없음 | Lisp-like Rhythm DSL |
-| `bpm` | Positive Number | 첫 Scene 필수 | 있음 | 4분음표 기준 BPM |
-| `unit` | Positive Rational String | 첫 Scene 필수 | 있음 | Leaf 하나의 음표 길이 |
-| `repeat` | Positive Integer | 선택 | 없음 | 해당 Scene의 반복 횟수 |
+| `rhythm` | String | Yes | No | Lisp-like Rhythm DSL |
+| `bpm` | Positive number | In the first Scene | Yes | Quarter notes per minute |
+| `unit` | Positive rational string | In the first Scene | Yes | Note duration of one Leaf |
+| `repeat` | Positive integer | No | No | Number of times to play the Scene |
 
 ### BPM
 
-BPM은 언제나 **4분음표 기준**이다.
+BPM always counts **quarter notes per minute**.
 
-BPM이 120이면 4분음표 하나의 길이는 0.5초다.
+At 120 BPM, a quarter note lasts 0.5 seconds.
 
-BPM에 대한 기준 음표를 별도로 설정하는 기능은 제공하지 않는다.
+The quarter note is the fixed reference for BPM.
 
-BPM은 0보다 크고 유한한 수여야 한다. 두 입력 형식 모두 따옴표 없는 십진수 또는 지수 표기를 사용하며, 타임라인은 입력에 적힌 숫자의 정밀도를 유지한다.
+BPM must be finite and greater than zero. Both formats accept unquoted decimal or exponent notation. The timeline retains the precision of the written number.
 
 ### Unit
 
-`unit`은 전체음표(온음표)를 1로 두었을 때의 유리수 길이를 나타낸다.
+The `unit` value expresses a rational note duration with a whole note equal to 1.
 
-예:
+Examples
 
-- `"1/4"`: 4분음표
-- `"1/8"`: 8분음표
-- `"1/16"`: 16분음표
+- `"1/4"` is a quarter note.
+- `"1/8"` is an eighth note.
+- `"1/16"` is a sixteenth note.
 
-내부적으로는 양의 유리수로 해석한다.
+SandVis treats the value as a positive rational number.
 
-특정 분모나 2의 거듭제곱만 허용할 필요는 없다. 단, 0 이하의 길이나 분모가 0인 값은 허용하지 않는다.
+Use a positive numerator and denominator. The denominator can be any positive integer within the implementation's limits.
 
 ### Repeat
 
-`repeat`는 Scene 전체에 적용한다.
+The `repeat` count applies to the whole Scene.
 
-하나의 Scene에 여러 Rhythm이 있더라도 모두 함께 반복된다.
+All Rhythms in the Scene repeat together.
 
-`repeat`를 생략하면 1이다.
+The default repeat count is 1.
 
-0이나 음수는 허용하지 않는다.
+Reject zero and negative counts.
 
-반복 횟수는 다음 Scene에 상속되지 않는다.
+The next Scene does not inherit the repeat count.
 
-## 2.3. 상태 상속
+## 2.3. Inheritance
 
-`bpm`과 `unit`은 이전 Scene의 유효 값을 상속한다.
+The `bpm` and `unit` fields inherit the effective values of the preceding Scene.
 
-첫 Scene에서는 두 속성을 반드시 명시해야 한다.
+The first Scene must specify both.
 
-예:
+Example
 
 ```json
 {
@@ -244,7 +244,7 @@ BPM은 0보다 크고 유한한 수여야 한다. 두 입력 형식 모두 따�
 }
 ```
 
-해석 결과:
+Effective values
 
 | Scene | BPM | Unit | Repeat |
 |---|---|---|---|
@@ -253,62 +253,62 @@ BPM은 0보다 크고 유한한 수여야 한다. 두 입력 형식 모두 따�
 | 3 | 140 | 1/16 | 2 |
 | 4 | 140 | 1/16 | 1 |
 
-상속은 Scene 정의의 순서를 따라 한 번만 해석한다.
+Resolve inheritance once, in definition order.
 
-`repeat`가 상속 상태를 반복적으로 갱신해서는 안 된다.
+Replaying a Scene does not update inherited values.
 
-BPM과 Unit은 Scene의 시작부터 적용된다. Scene 내부에서 변경되지 않는다.
+BPM and Unit take effect at the start of the Scene and stay constant until it ends.
 
 ---
 
 # 3. Rhythm DSL
 
-## 3.1. 기본 개념
+## 3.1. Building blocks
 
-Rhythm은 Lisp와 유사한 간단한 DSL로 표현한다.
+Write each Rhythm in a small Lisp-like DSL.
 
-기본 요소는 다음 두 가지뿐이다.
+The DSL has two building blocks.
 
-1. `Unit`: 길이 1인 기본 원소
-2. `Group`: 하나 이상의 노드를 포함하는 순서 있는 트리 노드
+1. `Unit` is an element of length 1.
+2. `Group` is an ordered tree node with one or more children.
 
-정수 \(n>1\)은 기본 요소가 아니라 다음 구조의 축약 표현이다.
+An integer \(n>1\) is shorthand for this structure.
 
 \[
-n\equiv(\underbrace{1\ 1\ \cdots\ 1}_{n\text{개}})
+n\equiv(\underbrace{1\ 1\ \cdots\ 1}_{n\text{ units}})
 \]
 
-즉:
+For example,
 
 ```lisp
 3
 ```
 
-은 다음과 동일하다.
+expands to
 
 ```lisp
 (1 1 1)
 ```
 
-그리고:
+and
 
 ```lisp
 (2 3)
 ```
 
-은 다음과 동일하다.
+expands to
 
 ```lisp
 ((1 1) (1 1 1))
 ```
 
-숫자는 Unit의 길이를 변경하는 표현이 아니다.
+The number determines how many Units appear in the Group.
 
-**모든 Unit의 길이는 언제나 1이다.**
+**Every Unit has length 1.**
 
-## 3.2. 문법
+## 3.2. Grammar
 
-개념적 EBNF:
+Conceptual EBNF
 
 ```ebnf
 signature = rhythm, { ";", rhythm };
@@ -321,13 +321,13 @@ node      = integer
 integer   = positive_decimal_integer;
 ```
 
-구체적인 토큰화 구현은 자유다.
+The implementation may choose how to tokenize the input.
 
-괄호와 정수 사이 또는 연속된 괄호 사이에는 공백이 없어도 된다.
+Whitespace between an integer and a parenthesis, or between adjacent parentheses, is optional.
 
-공백과 개행은 허용한다.
+Spaces and line breaks are allowed.
 
-다음 표현은 모두 유효하다.
+Valid expressions
 
 ```lisp
 1
@@ -338,7 +338,7 @@ integer   = positive_decimal_integer;
 ((2 3)(2 3))
 ```
 
-다음 표현은 무효다.
+Invalid expressions
 
 ```lisp
 ()
@@ -349,17 +349,17 @@ integer   = positive_decimal_integer;
 (1.5 2)
 ```
 
-빈 Group, 0, 음수, 소수 형태의 숫자는 허용하지 않는다.
+Reject empty Groups, zero, negative numbers, and decimal numbers.
 
-일반 Lisp의 함수 호출, 변수, 평가, 매크로, 문자열 리터럴 등을 구현하지 않는다.
+The DSL has no Lisp function calls, variables, evaluation, macros, or string literals.
 
-이 DSL은 범용 프로그래밍 언어가 아니다.
+Its scope is Rhythm notation.
 
-## 3.3. 괄호의 의미
+## 3.3. Parentheses
 
-괄호는 명시적인 Group을 생성한다.
+Parentheses create an explicit Group.
 
-다음 표현은 구조적으로 서로 다르다.
+These expressions describe different trees.
 
 ```lisp
 1
@@ -368,42 +368,42 @@ integer   = positive_decimal_integer;
 (((1)))
 ```
 
-모두 총길이는 1이지만 Group의 개수가 다르다.
+Each has length 1, but the number of Groups differs.
 
-또한:
+Compare the next two expressions.
 
 ```lisp
 2
 (2)
 ```
 
-도 서로 다른 구조다.
+The outer parentheses add one Group level.
 
-`2`는 `(1 1)`의 축약 표현이다.
+The number `2` is shorthand for `(1 1)`.
 
-`(2)`는 `((1 1))`의 축약 표현이다.
+The expression `(2)` is shorthand for `((1 1))`.
 
-Compiler는 명시적인 Group 구조를 임의로 평탄화하거나 제거하지 않는다.
+The Compiler preserves explicit Groups and their nesting.
 
-단, 명시적인 Group이 항상 새로운 **분할 경계**를 만들어야 하는 것은 아니다. 단항 Group은 수평 분할 없이 하나의 계층을 형성할 수 있으며, 일부 단순한 표현은 결과적으로 같은 모양의 직사각형 배치를 만들 수 있다.
+A Group with one child can add a layer without adding a horizontal division. Some distinct expressions therefore produce the same rectangle layout.
 
-이것을 구조 병합으로 간주해서는 안 된다.
+Their structures remain distinct.
 
-## 3.4. 다중 Rhythm
+## 3.4. Multiple Rhythms
 
-여러 Rhythm은 최상위 세미콜론(`;`)으로 구분한다.
+Separate Rhythms with a top-level semicolon (`;`).
 
-예:
+Example
 
 ```lisp
 (1 (1 1));((1 1) 1)
 ```
 
-하나의 Scene에 두 Rhythm을 정의한다.
+This Scene contains two Rhythms.
 
-세미콜론은 최상위 구분자이며, Group 내부에 사용할 수 없다.
+Semicolons are allowed only at the top level.
 
-다음은 무효다.
+Invalid examples
 
 ```lisp
 (1;2)
@@ -412,17 +412,17 @@ Compiler는 명시적인 Group 구조를 임의로 평탄화하거나 제거하�
 (1 1);;(1 1)
 ```
 
-세미콜론은 일반 Lisp의 주석 기호가 아니다.
+A semicolon separates Rhythms. It does not start a Lisp comment.
 
-Rhythm의 개수는 1 이상이다.
+A Scene needs at least one Rhythm.
 
-단일 Rhythm에는 세미콜론이나 추가 배열 문법이 필요하지 않다.
+Write a single Rhythm without a semicolon or array syntax.
 
-스코어의 `rhythm` 속성은 다중 Rhythm에서도 문자열 하나를 유지한다.
+The `rhythm` field remains a single string when it contains multiple Rhythms.
 
-## 3.5. Rhythm 길이
+## 3.5. Rhythm length
 
-노드의 길이 \(L(v)\)를 다음과 같이 정의한다.
+Define the length \(L(v)\) of a node as follows.
 
 \[
 L(1)=1
@@ -433,57 +433,57 @@ L(\operatorname{Group}(v_1,\ldots,v_n))
 =\sum_{i=1}^{n}L(v_i)
 \]
 
-정수 축약 표현에 대해서는 다음이 성립한다.
+For integer shorthand,
 
 \[
 L(n)=n
 \]
 
-하나의 Scene에 Rhythm \(R_1,\ldots,R_k\)가 있다면:
+For Rhythms \(R_1,\ldots,R_k\) in one Scene,
 
 \[
 \boxed{L(R_1)=L(R_2)=\cdots=L(R_k)}
 \]
 
-이 조건은 필수 불변 조건이다.
+These lengths must match.
 
-예:
+Example
 
 ```lisp
 (2 2 2);(3 3)
 ```
 
-각각 길이가 6이므로 유효하다.
+Both Rhythms have length 6, so the expression is valid.
 
-반면:
+Here is an invalid expression.
 
 ```lisp
 (2 3);(2 2)
 ```
 
-각각 5와 4이므로 무효다.
+Its Rhythms have lengths 5 and 4.
 
-길이가 다른 Rhythm을 자동으로 반복하거나 늘려서 길이를 맞춰서는 안 된다.
+Use each Rhythm's written length.
 
-이 경우 Score 컴파일에 실패해야 한다.
+Fail compilation when the lengths differ.
 
 ---
 
-# 4. SandVis의 시각화 모델
+# 4. Visualization model
 
-## 4.1. 기본 구조
+## 4.1. Basic structure
 
-SandVis는 Rhythm 트리를 전통적인 연결선 기반 트리 다이어그램으로 표시하지 않는다.
+SandVis draws Rhythm trees as stacked intervals.
 
-각 노드를 시간 구간에 대응하는 직사각형으로 변환한다.
+Each node becomes a rectangle covering its time interval.
 
-가로축은 시간이다.
+The horizontal axis represents time.
 
-세로축은 분할 계층이다.
+The vertical axis represents subdivision depth.
 
-각 직사각형의 가로 길이는 해당 노드가 포함하는 Unit 수에 비례한다.
+Each rectangle's width is proportional to its length in Units.
 
-한 Scene의 시각화는 다음과 같은 샌드위치 구조를 갖는다.
+A Scene forms this sandwich.
 
 ```text
 SHARED_ROOT
@@ -508,55 +508,55 @@ RHYTHM_N
 SHARED_LEAVES
 ```
 
-Root는 Scene당 한 번만 그린다.
+Draw the Root once per Scene.
 
-Leaves 역시 Scene당 한 번만 그린다.
+Draw the Leaves once per Scene.
 
-각 Rhythm의 중간 영역은 독립적으로 생성하고, 선언된 순서에 따라 수직으로 쌓는다.
+Build each Rhythm's intermediate layers independently and stack them in declaration order.
 
-## 4.2. 분할의 의미
+## 4.2. Subdivisions
 
-총길이 \(L\)인 Rhythm의 표현은 다음과 같이 해석할 수 있다.
+For a Rhythm of length \(L\), the layers are as follows.
 
-최상위:
+Top layer
 
 \[
 [L]
 \]
 
-중간:
+Intermediate layers
 
 \[
 P_1 \preceq P_2 \preceq \cdots \preceq P_k
 \]
 
-최하위:
+Bottom layer
 
 \[
-[\underbrace{1,1,\ldots,1}_{L\text{개}}]
+[\underbrace{1,1,\ldots,1}_{L\text{ units}}]
 \]
 
-여기서 각 \(P_i\)는 전체 시간 구간의 분할이고, 다음 계층은 이전 계층을 유지하거나 더 세분화한다.
+Each \(P_i\) partitions the full interval. Each successive layer keeps the preceding partition or divides it further.
 
-모든 계층은 전체 길이 \(L\)을 정확히 덮는다.
+Every layer covers exactly \(L\) Units.
 
-각 계층의 구간 사이에 빈틈이나 중복이 있어서는 안 된다.
+Intervals in the same layer must have no gaps or overlaps.
 
-다만 서로 다른 Rhythm 사이에서는 같은 시간 범위의 직사각형이 중복될 수 있다. 이는 허용되는 정상적인 상황이다.
+Rectangles from different Rhythms may cover the same interval.
 
-## 4.3. Root와 Leaves의 독립성
+## 4.3. Shared layers and Rhythm nodes
 
-공통 Root와 Leaves는 Rhythm 내부의 AST 노드와 동일한 객체로 취급하지 않는다.
+The shared Root and Leaves are distinct from nodes in a Rhythm's AST.
 
-특히 Rhythm이 직접 `1`을 포함하는 경우에도 공통 Leaf를 재사용하지 않는다.
+A Rhythm that directly contains `1` still gets a separate intermediate rectangle for it.
 
-예:
+Example
 
 ```lisp
 (1 (1 1));((1 1) 1)
 ```
 
-시각화:
+Visualization
 
 ```text
 [         3         ]  Shared Root
@@ -568,99 +568,99 @@ P_1 \preceq P_2 \preceq \cdots \preceq P_k
 [ 1 ][ 1 ][ 1 ]       Shared Leaves
 ```
 
-Rhythm 1의 첫 번째 `1`과 최하단의 첫 번째 `1`은 서로 다른 논리적 직사각형이다.
+The first `1` in Rhythm 1 and the first `1` in the bottom layer are distinct logical rectangles.
 
-Rhythm 2의 마지막 `1`도 마찬가지다.
+The final `1` in Rhythm 2 is likewise distinct from its Leaf.
 
-이는 의도된 중복이며 제거해서는 안 된다.
+Keep both rectangles in each case.
 
 ---
 
-# 5. 트리의 불균형과 직사각형 연장
+# 5. Uneven trees and rectangle extension
 
-## 5.1. 문제 정의
+## 5.1. Uneven depth
 
-트리마다 모든 Leaf의 깊이가 같지는 않다.
+Leaves can appear at different depths in a tree.
 
-예:
+Example
 
 ```lisp
 ((3 3) (2 (2 2)))
 ```
 
-완전히 전개하면:
+Expanded form
 
 ```lisp
 (((1 1 1) (1 1 1)) ((1 1) ((1 1) (1 1))))
 ```
 
-이 구조에서는 일부 가지가 다른 가지보다 일찍 최종 분할에 도달한다.
+Some branches reach their final division earlier than others.
 
-그러나 최하단 공통 Leaves는 반드시 동일한 행에 배치해야 한다.
+The shared Leaves must all occupy the same bottom row.
 
-따라서 먼저 분할이 끝난 중간 직사각형을 세로로 연장해야 한다.
+Extend the intermediate rectangles where subdivision stops early.
 
-## 5.2. 핵심 규칙
+## 5.2. Extension rule
 
-**더 이상 중간 계층에서 분할되지 않는 직사각형은 해당 Rhythm의 마지막 중간 계층까지 세로로 연장한다.**
+**Extend a rectangle that stops subdividing through the last intermediate layer of its Rhythm.**
 
-연장은 새로운 노드를 만드는 작업이 아니다.
+Extension changes the rectangle's height.
 
-연장된 영역 전체는 동일한 Node ID를 갖는 직사각형 하나다.
+The full extended rectangle has one Node ID.
 
-연장 대상은 Group일 수도 있고 Unit일 수도 있다.
+A Group or a Unit can be extended.
 
 ### Terminal Group
 
-자식이 모두 Unit인 Group은 더 이상 중간 계층에서 분할되지 않는다.
+A Group whose children are all Units has no further intermediate divisions.
 
-해당 Group의 직사각형을 마지막 중간 계층까지 연장한다.
+Extend its rectangle through the last intermediate layer.
 
-자식 Unit들은 공통 Leaves를 통해 표시하므로, Terminal Group 아래에 동일한 Unit들로 구성된 추가 중간 행을 생성하지 않는다.
+The shared Leaves show its child Units. Skip the extra intermediate row of those same Units.
 
 ### Direct Unit
 
-더 깊은 분할이 존재하는 형제 노드와 함께 직접 Unit이 등장할 수 있다.
+A Unit can appear beside siblings with deeper subdivisions.
 
-예:
+Example
 
 ```lisp
 (1 ((1 1)))
 ```
 
-첫 번째 Unit은 더 이상 분할되지 않지만, 다른 가지는 계속 분할된다.
+The first Unit stops while the other branches continue subdividing.
 
-따라서 첫 번째 Unit에 대응하는 **중간 직사각형**을 아래로 연장한다.
+Extend the first Unit's **intermediate rectangle** downward.
 
-최하단 공통 Leaf는 별도로 유지한다.
+Keep its shared Leaf separate at the bottom.
 
-## 5.3. 렌더링 규칙의 일반화
+## 5.3. Rendering rules
 
-다음 알고리즘을 사용한다.
+Apply these rules in order.
 
-1. 각 Rhythm을 순서 있는 트리로 파싱한다.
-2. 최상위 트리 노드는 공통 Root와 구분하여 처리한다.
-3. 최상위가 Group이면 그 자식들을 첫 중간 계층의 직사각형으로 생성한다.
-4. 최상위가 Unit이면 길이 1인 중간 직사각형 하나를 생성한다.
-5. 자식에 하위 Group이 존재하는 Group은 다음 계층에서도 분할을 진행한다.
-6. 자식이 전부 Unit인 Group은 중간 계층에서 더 이상 분할하지 않는다.
-7. 직접 등장한 Unit 역시 더 이상 분할하지 않는다.
-8. 분할이 끝난 중간 직사각형은 해당 Rhythm의 마지막 중간 계층까지 세로로 연장한다.
-9. 최하단에는 별도의 공통 Leaves를 배치한다.
+1. Parse each Rhythm into an ordered tree.
+2. Handle the top AST node separately from the shared Root.
+3. If the top node is a Group, make its children the first intermediate layer of rectangles.
+4. If the top node is a Unit, create one intermediate rectangle of length 1.
+5. Continue subdividing a Group on the next layer when any child is a Group.
+6. Stop subdividing an intermediate Group when all children are Units.
+7. A Direct Unit has no further subdivisions.
+8. Extend each terminal intermediate rectangle through the last intermediate layer of that Rhythm.
+9. Place the shared Leaves on their own bottom layer.
 
-최상위가 Group이면서 자식이 전부 Unit인 경우에도 자식 Unit들에 대응하는 중간 직사각형을 생성해야 한다.
+Always create intermediate rectangles for the top Group's children, even when all children are Units.
 
-따라서 모든 Rhythm은 최소 하나의 중간 계층을 갖는다.
+Every Rhythm therefore has at least one intermediate layer.
 
-## 5.4. 예시
+## 5.4. Example
 
-입력:
+Input
 
 ```lisp
 ((3 3) (2 (2 2)))
 ```
 
-논리적 시각화:
+Logical layout
 
 ```text
 [                  12                  ] Root
@@ -670,48 +670,48 @@ Rhythm 2의 마지막 `1`도 마찬가지다.
 [    3    ][    3    ][ 2 ][      4    ]
 [    3    ][    3    ][ 2 ][ 2  ][  2  ]
     ↑          ↑        ↑
-    기존 직사각형이 아래로 연장된 영역
+    Area filled by extending existing rectangles downward
 
 [1][1][1][1][1][1][1][1][1][1][1][1] Leaves
 ```
 
-위의 두 중간 행에서 반복되어 보이는 3, 3, 2는 각각 같은 ID를 가진 세로로 긴 직사각형 하나로 구현한다.
+Across the two intermediate rows, each repeated 3, 3, and 2 represents a single tall rectangle with one ID.
 
-중간 행마다 새 노드를 생성해서는 안 된다.
+Extension creates no extra nodes.
 
-## 5.5. 구현에 적합한 형식적 정의
+## 5.5. Formal definition
 
-원본 AST의 최상위 노드가 Group이라고 하자.
+Suppose the top node of the original AST is a Group.
 
-최상위 노드는 중간 직사각형으로 생성하지 않고, 그 자식들부터 깊이 1의 직사각형을 생성한다.
+Start at its children at depth 1. The top Group itself produces no intermediate rectangle.
 
-중간 직사각형 생성 과정은 다음과 같다.
+Generate intermediate rectangles according to these rules.
 
-- Group의 자식 중 Group이 하나라도 존재하면 해당 Group을 비말단 중간 직사각형으로 취급하고, 자식 노드들의 직사각형 생성을 계속한다.
-- Group의 자식이 모두 Unit이면 해당 Group을 말단 중간 직사각형으로 취급한다.
-- Unit은 말단 중간 직사각형으로 취급한다.
-- 최상위 Group은 위 규칙의 말단 판정과 무관하게 자식들을 첫 중간 계층으로 생성한다.
-- 최상위가 Unit이면 별도의 중간 직사각형을 생성한다.
+- A Group with at least one Group child produces a nonterminal rectangle. Continue generating rectangles for its children.
+- A Group with only Unit children produces a terminal rectangle.
+- A Unit produces a terminal rectangle.
+- Always generate the first intermediate layer from the top Group's children, regardless of the terminal rules.
+- A top-level Unit produces its own intermediate rectangle.
 
-생성된 중간 직사각형들의 최대 깊이를 \(K\)라고 한다.
+Let \(K\) be the maximum depth of the resulting intermediate rectangles.
 
-깊이가 \(d\)인 비말단 직사각형의 논리적 높이는 1이다.
+A nonterminal rectangle at depth \(d\) has logical height 1.
 
-말단 직사각형의 논리적 높이는:
+A terminal rectangle has logical height
 
 \[
 h=K-d+1
 \]
 
-이다.
+The height includes the rectangle's starting row.
 
-따라서 중간 영역은 각 Rhythm마다 정확히 \(K\)개의 논리적 행을 가진다.
+Each Rhythm therefore has exactly \(K\) intermediate rows.
 
-이 정의는 Direct Unit과 Terminal Group을 별도의 예외적인 렌더링 타입으로 만들 필요 없이 처리할 수 있다.
+Direct Units and Terminal Groups need no separate rendering types.
 
-## 5.6. 단항 Group과 최소 깊이
+## 5.6. Single-child Groups and minimum depth
 
-다음 입력들은 모두 유효하다.
+All these inputs are valid.
 
 ```lisp
 1
@@ -722,31 +722,31 @@ h=K-d+1
 (2)
 ```
 
-명시적인 Group은 원본 AST에서 보존한다.
+Retain explicit Groups in the original AST.
 
-렌더링 과정에서는 Root와 Leaves를 별도 계층으로 취급하며, 최소 한 행의 중간 영역을 보장한다.
+Give the Root and Leaves their own layers and reserve at least one intermediate row.
 
-실제 중간 직사각형으로 전환되는 Group은 별개의 구조로 유지한다. 한편 최상위 Group의 역할을 공통 Root가 대신하거나, 마지막 Unit 분할을 공통 Leaves가 대신할 수 있으므로 모든 명시적 괄호가 반드시 서로 다른 시각적 행을 요구하는 것은 아니다.
+Keep Groups that produce intermediate rectangles distinct. The shared Root can stand in for the top Group and the shared Leaves can show the final division into Units, so a pair of parentheses does not always add a row.
 
-원본 구조를 임의로 최적화하거나 평탄화하지 않으면서 위 규칙을 적용한다.
+Apply these rules while preserving the original tree.
 
 ---
 
-# 6. 다중 Rhythm의 독립성
+# 6. Rhythm independence
 
-## 6.1. 독립성 원칙
+## 6.1. Separate intermediate layers
 
-서로 다른 Rhythm의 중간 직사각형은 절대 자동 병합하지 않는다.
+Keep intermediate rectangles from different Rhythms separate.
 
-범위, 길이, 계층적 의미가 완전히 같아도 마찬가지다.
+This applies even when their ranges, lengths, and place in the hierarchy match.
 
-다음 표현을 보자.
+Example
 
 ```lisp
 ((2 3) (2 3));((3 2) (3 2))
 ```
 
-시각화:
+Visualization
 
 ```text
 [                  10                  ] Root
@@ -760,140 +760,140 @@ h=K-d+1
 [1][1][1][1][1][1][1][1][1][1] Leaves
 ```
 
-두 Rhythm의 5+5 계층은 똑같지만 별도로 존재한다.
+The two Rhythms each have a separate 5+5 layer.
 
-각각 독립적인 Node ID를 받는다.
+They get independent Node IDs.
 
-다음 입력은 다른 구조다.
+This input describes a different structure.
 
 ```lisp
 ((2 3) (2 3));(3 2 3 2)
 ```
 
-두 번째 Rhythm에는 5+5 계층이 존재하지 않는다.
+The second Rhythm has no 5+5 layer.
 
-따라서 영상의 구조적 높이와 계층 표현이 달라진다.
+The video's height in rows and its hierarchy therefore differ.
 
-두 표현은 동등하지 않다.
+The two expressions produce different structures.
 
-## 6.2. 자동 최적화 금지
+## 6.2. Disallowed optimizations
 
-다음 작업을 자동으로 수행하지 않는다.
+Keep the input structure by avoiding these transformations.
 
-- 동일한 Rhythm들의 병합
-- 서로 다른 Rhythm의 공통 Group 추출
-- 중복되는 계층의 제거
-- 의미상 불필요해 보이는 Group의 삭제
-- Rhythm의 자동 평탄화
-- Rhythm 간 공통 부모의 자동 생성
+- Merging identical Rhythms
+- Extracting common Groups from different Rhythms
+- Removing duplicate layers
+- Deleting apparently redundant Groups
+- Flattening Rhythms
+- Adding shared parents across Rhythms
 
-필요하다면 미래에 별도의 Linter를 제공할 수 있지만, Compiler가 입력의 의미를 바꾸어서는 안 된다.
+A separate linter could suggest changes. The Compiler preserves the input's meaning.
 
 ---
 
-# 7. ID 모델
+# 7. ID model
 
 ## 7.1. Scene ID
 
-각 Scene에 고유한 Scene ID를 부여한다.
+Assign each Scene a unique Scene ID.
 
-Scene ID는 스코어의 `measures`에 있는 객체 하나를 식별한다.
+It identifies one object in the Score's `measures` sequence.
 
-동일한 내용의 Scene이 여러 번 작성되어도 별도의 ID를 갖는다.
+Identical objects still receive distinct IDs.
 
-`repeat`로 반복되는 Scene은 동일한 Scene ID를 재사용한다.
+Replays of a Scene use the same Scene ID.
 
-Scene ID의 구체적인 숫자 배정 순서는 계약으로 정의하지 않는다.
+The implementation chooses the numeric assignment order.
 
 ## 7.2. Node ID
 
-길이가 \(L\)인 Scene의 Node ID는 다음과 같이 정의한다.
+A Scene of length \(L\) uses these Node IDs.
 
-| Node ID | 의미 |
+| Node ID | Meaning |
 |---|---|
-| `0` | 공통 Root |
-| `1` ~ `L` | 공통 Leaves |
-| `L+1` 이후 | Rhythm별 중간 직사각형 |
+| `0` | Shared Root |
+| `1` through `L` | Shared Leaves |
+| `L+1` onward | Intermediate rectangles for each Rhythm |
 
-Root ID는 반드시 0이다.
+The Root ID is always 0.
 
-Leaves의 ID는 시간축 순서에 따라 1부터 L까지다.
+Assign Leaf IDs from 1 through L in time order.
 
-중간 직사각형의 ID는 L+1부터 서로 겹치지 않도록 부여한다.
+Assign unique intermediate IDs starting at L+1.
 
-단, 중간 직사각형들의 구체적인 ID 할당 순서는 계약으로 규정하지 않는다.
+The implementation chooses the assignment order for intermediate rectangles.
 
-각 Rhythm에서 생성된 중간 직사각형은 독립적인 ID를 갖는다.
+Each Rhythm's intermediate rectangles receive independent IDs.
 
-연장된 직사각형은 연장 전후에 동일한 ID를 유지한다.
+A rectangle keeps its ID when extended.
 
-## 7.3. ID의 범위
+## 7.3. ID scope
 
-Node ID는 Scene에 귀속된다.
+Node IDs are scoped to a Scene.
 
-따라서 서로 다른 Scene은 같은 Node ID 값을 사용할 수 있다.
+Different Scenes may use the same Node ID values.
 
-전역적으로 노드를 참조해야 할 경우 다음 조합으로 식별한다.
+To identify a node across Scenes, use this pair.
 
 ```text
 (SceneId, NodeId)
 ```
 
-중간 직사각형의 ID는 프로그램 실행 중 해당 컴파일 결과를 참조하기 위한 식별자다.
+Intermediate IDs identify rectangles in a compiled Score during program execution.
 
-컴파일 버전이 바뀌거나 내부 순회 알고리즘이 바뀌어도 동일한 ID 순서를 보장할 필요는 없다.
+A compiler version or traversal change can change the assignment order.
 
-단, 하나의 컴파일 결과 안에서는 ID가 안정적이어야 한다.
+IDs must stay stable within a compilation result.
 
 ## 7.4. ID Assigner
 
-ID 부여는 Score Compiler와 논리적으로 구분된 얇은 단계에서 수행한다.
+Assign IDs in a small step logically separate from Score compilation.
 
-물리적으로는 Score Compiler 내부에 포함되어도 된다.
+The step may live inside the Score Compiler.
 
-ID Assigner는 다음 작업만 담당한다.
+The ID Assigner has four jobs.
 
-- Scene ID 부여
-- 공통 Root ID 예약
-- 공통 Leaves ID 예약
-- 중간 직사각형 ID 부여
+- Assign Scene IDs.
+- Reserve the shared Root ID.
+- Reserve shared Leaf IDs.
+- Assign intermediate rectangle IDs.
 
-이 단계는 음악적 의미 해석이나 화면 좌표 계산을 수행하지 않는다.
+The Compiler interprets meter, and the Layout Resolver calculates screen coordinates.
 
 ---
 
 # 8. Score Compiler
 
-## 8.1. 역할
+## 8.1. Responsibilities
 
-Score Compiler는 입력 DSL을 완전히 검증하고, 렌더링 가능한 논리적 표현으로 변환한다.
+The Score Compiler validates the DSL and produces a logical representation ready for rendering.
 
-**Compiler의 최종 출력은 단순한 트리 AST가 아니다.**
+**The output describes the rectangles for each Scene.**
 
-각 Scene에 대해 중간 직사각형까지 분해된 논리적 구조를 생성해야 한다.
+It includes the decomposition into intermediate rectangles.
 
-Compiler의 책임은 다음과 같다.
+The Compiler has the following responsibilities.
 
-1. JSON 또는 YAML 파싱
-2. Lisp-like DSL 파싱
-3. 정수 축약 표현 해석
-4. 구조 및 의미 검증
-5. BPM과 Unit 상속 해결
-6. Repeat 검증
-7. Scene별 공통 Root와 Leaves 구성
-8. Rhythm별 중간 직사각형 분해
-9. 불균형 트리의 세로 연장 계산
-10. 논리적 좌표 계산
-11. ID Assigner를 통한 ID 부여
-12. Scene별 길이와 전체 시간 정보 계산
+1. Parse JSON or YAML.
+2. Parse the Lisp-like DSL.
+3. Expand integer shorthand.
+4. Validate structure and meaning.
+5. Resolve BPM and Unit inheritance.
+6. Validate Repeat.
+7. Build the shared Root and Leaves for each Scene.
+8. Decompose each Rhythm into intermediate rectangles.
+9. Calculate vertical extension for uneven trees.
+10. Calculate logical coordinates.
+11. Assign IDs through the ID Assigner.
+12. Calculate Scene lengths and the full timeline.
 
-Compiler는 입력 오류가 있는 경우 유효한 Compiled Score를 반환해서는 안 된다.
+Return an error for invalid input.
 
-## 8.2. 논리적 직사각형
+## 8.2. Logical rectangles
 
-Compiler가 생성하는 직사각형은 픽셀 좌표를 사용하지 않는다.
+The Compiler uses logical coordinates.
 
-개념적으로 다음 정보를 가진다.
+Each rectangle contains the following data.
 
 ```rust
 struct GridRect {
@@ -907,155 +907,155 @@ struct GridRect {
 }
 ```
 
-필요하다면 다음 정보도 포함할 수 있다.
+It may also contain any of these fields.
 
 - Rhythm index
-- 표시할 숫자
-- Rect 종류(Root / Intermediate / Leaf)
-- 기타 레이아웃 계산에 필요한 메타데이터
+- The number to display
+- The rectangle kind (Root, Intermediate, or Leaf)
+- Other metadata needed for layout
 
-구체적인 Rust 자료구조는 구현자가 결정한다.
+The implementation chooses the Rust types.
 
-### 좌표의 의미
+### Coordinates
 
-`start_unit`은 Scene 시작부터의 Unit 오프셋이다.
+`start_unit` is the offset from the start of the Scene, measured in Units.
 
-`length_units`는 해당 직사각형이 차지하는 Unit 개수다.
+`length_units` is the number of Units the rectangle covers.
 
-`layer`와 `layer_span`은 세로 논리 좌표다.
+`layer` and `layer_span` are logical vertical coordinates.
 
-이 값들은 모두 정수 기반으로 표현할 수 있어야 한다.
+All four values must be representable as integers.
 
-화면 해상도, 픽셀 좌표, 실제 FPS에 종속되어서는 안 된다.
+They are independent of resolution, pixel coordinates, and FPS.
 
-## 8.3. Compiler 출력의 불변 조건
+## 8.3. Compiler output invariants
 
-모든 Compiled Scene은 다음을 보장해야 한다.
+Every compiled Scene must satisfy these conditions.
 
-1. Rhythm이 하나 이상 존재한다.
-2. 모든 Rhythm의 총길이가 같다.
-3. Root는 정확히 하나 존재한다.
-4. Leaves는 정확히 L개 존재한다.
-5. 중간 직사각형은 Rhythm별로 독립적이다.
-6. 모든 직사각형에 유효한 ID가 있다.
-7. 동일 Scene 안에서 Node ID가 충돌하지 않는다.
-8. 모든 직사각형의 Unit 구간이 유효하다.
-9. 각 Rhythm의 모든 중간 계층은 전체 Unit 구간을 정확히 덮는다.
-10. 연장된 중간 직사각형은 하나의 ID만 가진다.
-11. BPM과 Unit의 상속이 완전히 해결되어 있다.
-12. Repeat가 유효하다.
-13. 실제 재생 길이를 계산할 수 있다.
+1. It has at least one Rhythm.
+2. All Rhythms have the same total length.
+3. It has exactly one Root.
+4. It has exactly L Leaves.
+5. Each Rhythm owns its intermediate rectangles.
+6. Every rectangle has a valid ID.
+7. Node IDs are unique within a Scene.
+8. Every rectangle covers a valid Unit interval.
+9. Every intermediate layer of each Rhythm covers the exact full Unit interval.
+10. Each extended intermediate rectangle has one ID.
+11. BPM and Unit inheritance is fully resolved.
+12. Repeat is valid.
+13. Its playback duration can be determined.
 
-Compiler가 이 조건을 보장하므로 이후 Resolver는 입력 스코어나 DSL을 다시 검증할 필요가 없다.
+The Resolvers can rely on these invariants without parsing or validating the Score or DSL again.
 
 ---
 
-# 9. 시간 모델
+# 9. Time model
 
-## 9.1. Unit의 지속 시간
+## 9.1. Unit duration
 
-BPM을 \(b\), Unit을 \(u\)라고 하자.
+Let \(b\) be the BPM and \(u\) the Unit.
 
-BPM은 4분음표 기준이므로:
+BPM counts quarter notes, so
 
 \[
 T_{\text{unit}}=\frac{60}{b}\cdot4u
 \]
 
-예:
+Example
 
 ```text
 bpm = 120
 unit = 1/8
 ```
 
-이면:
+gives
 
 ```text
 T_unit = 0.25 seconds
 ```
 
-총길이가 L인 Scene 한 번의 지속 시간은:
+One playback of a Scene of length L lasts
 
 \[
 T_{\text{scene}}=L\cdot T_{\text{unit}}
 \]
 
-반복 횟수가 R이면:
+With R repeats, the duration is
 
 \[
 T_{\text{total scene}}=R\cdot T_{\text{scene}}
 \]
 
-모든 Scene의 지속 시간을 더하면 전체 Score의 지속 시간이 된다.
+Add the durations of all Scenes to find the Score duration.
 
 ## 9.2. Repeat
 
-Repeat는 Scene 정의를 여러 번 재생하는 것이다.
+A Repeat plays a Scene definition several times.
 
-반복 인스턴스마다 별도의 Scene이나 Node ID를 생성할 필요가 없다.
+Each playback uses the same Scene ID and Node IDs.
 
-현재 Scene의 반복 내부 위치를 계산하여 동일한 논리적 직사각형들을 재사용한다.
+Determine the position within the current repetition and reuse the same logical rectangles.
 
-예:
+Example
 
 ```text
 Scene duration = 4 seconds
 repeat = 3
 ```
 
-이면 전체 12초 동안 같은 Scene이 세 번 재생된다.
+plays the same Scene three times over 12 seconds.
 
-각 반복의 첫 Unit에서 하이라이트가 다시 시작한다.
+Highlighting starts over at the first Unit of each repetition.
 
-## 9.3. 시간 구간
+## 9.3. Time intervals
 
-시간 구간은 반열린 구간을 사용한다.
+Time intervals are half-open.
 
 ```text
 [start, end)
 ```
 
-시각이 정확히 다음 Unit의 시작 시각에 도달하면 다음 Unit이 활성화된다.
+At the next Unit's exact start time, that Unit becomes active.
 
-시각이 정확히 다음 Scene의 시작 시각에 도달하면 다음 Scene이 활성화된다.
+At the next Scene's exact start time, that Scene becomes active.
 
-마지막 Scene의 종료 시각은 전체 Score의 종료 시각이다.
+The last Scene's end time is the Score's end time.
 
-실수 연산에서 경계 오차가 누적되지 않도록 주의한다.
+Guard against accumulated rounding error at playback boundaries.
 
-가능하다면 고정밀 누적 시간이나 유리수 기반의 내부 계산을 사용한다.
+Use high-precision accumulation or rational arithmetic where possible.
 
-다만 실제 프레임 샘플링은 사용하는 비디오 렌더러의 시간 표현과 일관되게 처리하면 된다.
+Sample frames consistently with the video renderer's time representation.
 
 ---
 
 # 10. Layout Resolver
 
-## 10.1. 역할
+## 10.1. Responsibilities
 
-Layout Resolver는 Compiler가 만든 논리적 직사각형을 실제 화면 좌표로 변환한다.
+The Layout Resolver maps logical rectangles from the Compiler to screen coordinates.
 
-입력:
+Inputs
 
-- Compiled Scene의 논리적 직사각형
-- 화면 크기
-- 여백, 간격, 색상 등 시각적 설정
+- Logical rectangles from a compiled Scene
+- Screen dimensions
+- Visual settings such as padding, spacing, and colors
 
-출력:
+Outputs
 
-- 픽셀 좌표로 변환된 직사각형 목록
-- 필요한 표시 텍스트와 배치 정보
+- Rectangles in pixel coordinates
+- Label text and placement data as needed
 
-Layout Resolver는 원본 Lisp AST를 다시 순회하여 분할 구조를 해석하지 않는다.
+The Layout Resolver uses the compiled rectangles without traversing the original AST.
 
-중간 직사각형의 분해와 연장 여부는 Compiler가 이미 결정한 상태다.
+The Compiler has already determined subdivisions and rectangle extensions.
 
-## 10.2. 가로 좌표
+## 10.2. Horizontal coordinates
 
-Scene의 총길이를 L이라고 하자.
+Let L be the Scene length.
 
-사용 가능한 화면 영역의 너비를 W라고 하면, 기본적인 변환은:
+For an available width W, use this mapping.
 
 \[
 x=\frac{\text{start\_unit}}{L}W
@@ -1065,15 +1065,15 @@ x=\frac{\text{start\_unit}}{L}W
 w=\frac{\text{length\_units}}{L}W
 \]
 
-이다.
+Here \(x\) is the left edge and \(w\) is the width.
 
-모든 Rhythm은 같은 Unit 시간축을 공유하므로 가로 분할 경계가 정확히 정렬되어야 한다.
+All Rhythms share the Unit timeline, so their horizontal boundaries must align exactly.
 
-시각적 간격이나 패딩을 적용하더라도 논리적 시간 경계는 변경되지 않는다.
+Visual spacing and padding leave the logical time boundaries intact.
 
-## 10.3. 세로 좌표
+## 10.3. Vertical coordinates
 
-세로 구조는 다음 순서를 따른다.
+Stack the layers in this order.
 
 ```text
 Root
@@ -1084,209 +1084,209 @@ Rhythm N intermediate layers
 Leaves
 ```
 
-각 Rhythm은 서로 다른 수의 중간 계층을 가질 수 있다.
+Rhythms may have different numbers of intermediate layers.
 
-Layout Resolver는 전체 Scene의 논리적 행 수를 바탕으로 직사각형들을 화면 높이에 배치한다.
+The Layout Resolver distributes rectangles over the available height using the Scene's total logical row count.
 
-중간 직사각형의 `layer_span`을 반영하여 세로로 긴 직사각형을 생성한다.
+Use each intermediate rectangle's `layer_span` to determine its height.
 
-별도로 존재하지 않는 가상 Group을 렌더링해서는 안 된다.
+Draw only the Groups represented in the compiled layout.
 
-## 10.4. 화면 스타일
+## 10.4. Visual style
 
-스타일은 구조와 분리한다.
+Keep style separate from structure.
 
-기본 렌더링은 다음 요소를 포함한다.
+The rendering model includes these elements.
 
-- 각 직사각형을 구별할 수 있는 경계
-- 현재 활성 직사각형의 강조
-- Root, 중간 분할, Leaves의 계층적 배치
-- 직사각형의 길이를 나타내는 숫자
-- 전체 Score 진행률 인디케이터
+- Boundaries that distinguish rectangles
+- Highlighting for active rectangles
+- Stacked Root, intermediate divisions, and Leaves
+- Numbers showing rectangle lengths
+- An indicator for progress through the Score
 
-직사각형 내부에 개별 진행률을 표시하지 않는다.
+Progress belongs to the Score indicator. Rectangles show their active state.
 
-글자 크기, 색상, 간격, 모서리 형태 등은 구현 세부사항으로 남긴다.
+Font size, colors, spacing, and corner shapes are implementation details.
 
-너비가 너무 작은 직사각형에서는 글자가 읽기 어려울 수 있으므로, 텍스트를 생략하거나 크기를 조정할 수 있다.
+Shrink or omit labels when rectangles are too narrow for readable text.
 
-그러나 직사각형 자체를 임의로 제거하거나 병합해서는 안 된다.
+Always draw the rectangles as defined by the layout.
 
 ---
 
 # 11. Time Resolver
 
-## 11.1. 역할
+## 11.1. Responsibilities
 
-Time Resolver는 전체 Score의 특정 시각에 어떤 Scene과 Node가 활성화되어야 하는지 계산한다.
+The Time Resolver determines which Scene and Nodes are active at a given time in the Score.
 
-입력:
+Inputs
 
 - Compiled Score
-- 현재 시각
+- Current time
 
-출력:
+Outputs
 
-- 활성 Scene ID
-- 현재 반복 인덱스
-- 현재 Unit 인덱스
-- 활성 Node ID 집합
-- 전체 Score 진행률
+- Active Scene ID
+- Current repetition index
+- Current Unit index
+- Set of active Node IDs
+- Progress through the Score
 
-Time Resolver는 픽셀 좌표나 실제 색상에 관여하지 않는다.
+Pixel coordinates and colors belong to the rendering path.
 
-Layout Resolver에 의존하지 않는다.
+The Time Resolver runs independently of the Layout Resolver.
 
-두 Resolver는 Compiler가 부여한 Scene ID와 Node ID를 공유한다.
+Both Resolvers use the Scene and Node IDs assigned by the Compiler.
 
-## 11.2. 활성 Node 판정
+## 11.2. Active Nodes
 
-현재 Scene의 활성 Unit 인덱스를 k라고 하자.
+Let k be the active Unit index in the current Scene.
 
-0-based Unit 인덱스를 사용하면 다음 ID가 활성화된다.
+With zero-based indices, these Node IDs are active.
 
 - Root: `0`
 - Leaf: `k + 1`
-- Unit k를 포함하는 모든 중간 직사각형의 ID
+- The ID of each intermediate rectangle containing Unit k
 
-논리적 직사각형 R은 다음 조건에서 활성화된다.
+A logical rectangle R is active when
 
 \[
 R.start \le k < R.start+R.length
 \]
 
-세로로 연장된 직사각형은 하나의 Node ID를 가지므로 활성 집합에 한 번만 포함된다.
+A vertically extended rectangle has one Node ID and appears once in the active set.
 
-## 11.3. 여러 Rhythm의 활성화
+## 11.3. Active Nodes across Rhythms
 
-여러 Rhythm이 동시에 존재하면 각각의 중간 직사각형에서 활성 노드를 계산한다.
+For each Rhythm, find the active Nodes among its intermediate rectangles.
 
-모든 Rhythm은 동일한 Unit 인덱스를 사용한다.
+All Rhythms use the same Unit index.
 
-따라서 한 시점에서:
+The following are active together.
 
-- 공통 Root 하나
-- 공통 Leaf 하나
-- Rhythm 1의 활성 중간 노드들
-- Rhythm 2의 활성 중간 노드들
+- One shared Root
+- One shared Leaf
+- The active intermediate Nodes of Rhythm 1
+- The active intermediate Nodes of Rhythm 2
 - ...
 
-이 동시에 활성화된다.
+This applies to every Rhythm in the Scene.
 
-활성 Node ID 집합에는 모든 Rhythm의 해당 경로가 포함되어야 한다.
+Include the active path of each Rhythm in the set of Node IDs.
 
-## 11.4. 프레임 독립성
+## 11.4. Frame independence
 
-Time Resolver는 이전 프레임의 상태에 의존하지 않아야 한다.
+The Time Resolver works independently of earlier frames.
 
-임의의 시각 t가 주어지면 다른 호출 없이 결과를 계산할 수 있어야 한다.
+It can resolve any time t in a single call.
 
-따라서 다음 상황에서도 결과가 동일해야 한다.
+Results must match when frames are
 
-- 프레임을 처음부터 순서대로 렌더링
-- 특정 프레임만 단독 렌더링
-- 프레임을 역순으로 요청
-- 여러 프레임을 병렬로 렌더링
+- rendered in chronological order
+- rendered one at a time
+- requested in reverse order
+- rendered in parallel
 
-전체 Score의 유효 시간 범위 밖에서는 활성 Scene이 없음을 명시적으로 반환한다.
+Return an explicit result indicating that no Scene is active outside the Score's valid time interval.
 
 ---
 
 # 12. Renderer
 
-## 12.1. 역할
+## 12.1. Responsibilities
 
-Renderer는 Layout Resolver의 기하 정보와 Time Resolver의 활성 상태를 조합하여 프레임을 만든다.
+The Renderer combines geometry from the Layout Resolver with active state from the Time Resolver to draw frames.
 
-Renderer는 다음 정보를 사용한다.
+It uses the following data.
 
-- 직사각형 목록
-- 각 직사각형의 ID
-- 각 직사각형의 위치와 크기
-- 각 직사각형의 표시 텍스트
-- 현재 활성 Node ID 집합
-- 전체 Score 진행률
-- 스타일 설정
+- The rectangle list
+- Each rectangle's ID
+- Each rectangle's position and size
+- Each rectangle's label
+- The set of active Node IDs
+- Progress through the Score
+- Style settings
 
-Renderer는 다음 개념을 이해할 필요가 없다.
+Earlier stages handle the structure and timing details.
 
-- Lisp 문법
-- Group의 의미
+- Lisp grammar
+- Group semantics
 - Terminal Group
-- 트리 깊이
-- Rhythm별 분할 알고리즘
-- BPM 상속
-- Repeat의 의미론
+- Tree depth
+- Rhythm subdivision
+- BPM inheritance
+- Repeat semantics
 
-이들은 이전 단계에서 이미 처리된다.
+The Renderer consumes their resolved results.
 
-## 12.2. 하이라이트
+## 12.2. Highlighting
 
-각 직사각형의 활성 여부는 기본적으로 이진 상태다.
+Each rectangle is either active or inactive.
 
 ```text
 Active
 Inactive
 ```
 
-활성화된 직사각형은 다른 색상이나 명도로 강조한다.
+Highlight active rectangles with a different color or brightness.
 
-활성 상태의 직사각형 전체를 강조한다.
+The highlight covers the entire rectangle.
 
-노드 내부를 재생률에 따라 점진적으로 채우지 않는다.
+The highlight stays uniform throughout playback.
 
-예를 들어 길이 5인 직사각형의 세 번째 Unit이 재생 중이더라도 해당 직사각형은 전체가 활성 상태다.
+For example, while the third Unit of a five-Unit rectangle plays, the entire rectangle is active.
 
-활성 노드에 대한 추가적인 부분 진행률 표현은 제공하지 않는다.
+The Score indicator provides continuous progress.
 
-## 12.3. 전체 진행률
+## 12.3. Score progress
 
-전체 Score의 진행 상황은 별도 인디케이터로 표시한다.
+Draw progress through the Score in a separate indicator.
 
-이 인디케이터는 Rhythm 트리와 독립적인 UI 요소다.
+The progress indicator is independent of the Rhythm tree.
 
-전체 Score의 재생 시간과 현재 시각으로 진행률을 계산한다.
+Calculate progress from the current time and the Score duration.
 
-Scene별 또는 개별 직사각형별 진행률 인디케이터를 추가하지 않는다.
+Use one indicator for the entire Score.
 
-## 12.4. Scene 전환
+## 12.4. Scene changes
 
-현재 Scene의 구간이 끝나면 다음 Scene의 Layout과 활성 상태를 표시한다.
+When a Scene ends, use the next Scene's layout and active state.
 
-Scene마다 Rhythm의 개수, 깊이, 길이가 달라도 된다.
+Rhythm count, depth, and length may vary by Scene.
 
-각 Scene은 독립적으로 배치된다.
+Lay out each Scene independently.
 
-Scene 전환 시 기존 Rect나 Node ID를 다음 Scene의 것과 자동으로 대응시키거나 합치지 않는다.
+Each Scene keeps its own rectangles and Node IDs across the transition.
 
-별도의 전환 애니메이션은 필수 기능이 아니다.
+Transition animation is optional.
 
-## 12.5. 비디오 출력
+## 12.5. Video output
 
-렌더링 프레임워크로 `fframes`를 사용한다.
+Use `fframes` for rendering.
 
-Rust에서 프레임을 생성하고 FFmpeg 기반 인코딩을 이용해 무음 비디오를 출력한다.
+Generate frames in Rust and encode silent video through FFmpeg.
 
-오디오 분석, 오디오 입력, 오디오 트랙 합성 기능은 구현하지 않는다.
+Audio input, analysis, and mixing are outside the scope of SandVis.
 
-fframes의 API에서 오디오 메서드가 필요하다면 빈 오디오 구성을 반환한다.
+Return an empty audio configuration where fframes requires one.
 
-참고 API:
+API references
 
 - https://docs.rs/fframes/latest/fframes/
 - https://docs.rs/fframes/latest/fframes/trait.Video.html
 
-fframes 내부의 `Scene`과 SandVis의 Scene을 반드시 일대일로 대응시킬 필요는 없다. SandVis의 Scene 의미론은 자체적으로 유지한다.
+SandVis defines its own Scene semantics. Its Scenes need not map one-to-one to fframes `Scene` values.
 
-프레임 렌더링 과정에서는 파일 I/O, DSL 파싱, 구조 재계산 등을 수행하지 않는다.
+Keep file I/O, DSL parsing, and structural calculations outside per-frame rendering.
 
-가능한 모든 데이터는 렌더링 시작 전에 준비한다.
+Prepare as much data as possible before rendering begins.
 
 ---
 
-# 13. 모듈 경계와 실행 흐름
+# 13. Module boundaries and execution flow
 
-전체 실행 흐름은 다음과 같다.
+The modules connect as follows.
 
 ```text
 Input JSON or YAML
@@ -1333,55 +1333,55 @@ Compiled Score
 
 ## 13.1. Score Compiler
 
-음악 구조의 의미를 결정한다.
+Determines the musical structure.
 
-입력은 JSON 또는 YAML 스코어와 그 안의 Rhythm DSL이다.
+Reads a JSON or YAML Score and its Rhythm DSL.
 
-출력은 검증된 논리적 Scene들과 직사각형이다.
+Produces validated logical Scenes and rectangles.
 
-fframes, FPS, 픽셀 좌표를 알 필요가 없다.
+Runs independently of fframes, FPS, and pixel coordinates.
 
 ## 13.2. Layout Resolver
 
-논리적 공간을 물리적 공간으로 변환한다.
+Maps logical coordinates to screen coordinates.
 
-시간상의 재생 상태를 알 필요가 없다.
+Runs independently of playback state.
 
 ## 13.3. Time Resolver
 
-현재 시각을 활성 Scene과 활성 Node 집합으로 변환한다.
+Maps the current time to an active Scene and a set of active Nodes.
 
-화면 배치를 알 필요가 없다.
+Runs independently of layout.
 
 ## 13.4. Renderer
 
-공간 정보와 활성 상태를 결합한다.
+Combines geometry and active state.
 
-음악 구조를 새로 해석하지 않는다.
+Uses the musical structure supplied by the Compiler.
 
 ## 13.5. ID Assigner
 
-Score Compiler 내부의 얇은 논리적 단계다.
+Assigns IDs in a small step inside the Score Compiler.
 
-ID 부여 이외의 책임을 추가하지 않는다.
+Its responsibility is limited to ID assignment.
 
 ---
 
-# 14. Rust 라이브러리 및 CLI
+# 14. Rust library and CLI
 
-## 14.1. 라이브러리
+## 14.1. Library
 
-라이브러리는 핵심 기능을 CLI 없이 사용할 수 있도록 제공해야 한다.
+The library exposes the core functionality independently of the CLI.
 
-외부에서 필요한 최소 기능은 다음과 같다.
+It must expose these operations.
 
-1. Score 입력 파싱 및 컴파일
-2. 컴파일된 Score 데이터 접근
-3. 특정 Scene의 Layout 계산
-4. 특정 시각의 활성 상태 계산
-5. 비디오 렌더링
+1. Parse and compile Score input.
+2. Access compiled Score data.
+3. Resolve a Scene's layout.
+4. Resolve active state at a given time.
+5. Render video.
 
-개념적 API:
+Conceptual API
 
 ```rust
 compile_score(...)
@@ -1390,94 +1390,94 @@ resolve_time(...)
 render_video(...)
 ```
 
-위 함수명은 예시이며 정확한 공개 API 이름이나 인자 타입을 강제하지 않는다.
+These function names and argument types illustrate the interface.
 
-구현자는 Rust에 자연스러운 타입 및 Result 기반 오류 처리를 설계한다.
+Use idiomatic Rust types and `Result`-based error handling.
 
-핵심 파싱 및 Resolver 기능을 CLI 전용 타입이나 프로세스 종료 함수에 종속시키지 않는다.
+Keep parsing and resolution independent of CLI-only types and process exit functions.
 
 ## 14.2. CLI
 
-CLI는 라이브러리와 동일한 컴파일 및 렌더링 로직을 사용해야 한다.
+The CLI uses the library's compilation and rendering logic.
 
-기본 사용 형태의 예:
+Example invocation
 
 ```bash
 sandvis render input.json -o output.mp4
 ```
 
-최소 요구 기능:
+Required CLI behavior
 
-- JSON 또는 YAML 입력 파일 지정
-- 출력 비디오 파일 지정
-- 컴파일 오류 출력
-- 렌더링 실패 시 비정상 종료 코드
-- 성공 시 무음 비디오 생성
+- Accept a JSON or YAML input file.
+- Accept a destination path for the video.
+- Print compile errors.
+- Return a nonzero exit status on render failure.
+- Write silent video on success.
 
-해상도, FPS, 스타일 등의 세부 옵션은 별도 렌더링 설정으로 다룰 수 있다.
+Render settings may cover resolution, FPS, and style.
 
-초기 구현에서 일반적인 Full HD 해상도와 고정 FPS 프리셋을 사용해도 된다.
+The initial implementation may use Full HD resolution and fixed FPS presets.
 
-구체적인 명령행 인자 체계나 기본 FPS 값은 구현 편의에 따라 정할 수 있다.
+The implementation chooses the flags and default FPS.
 
-단, 라이브러리에서 CLI 인자 파서에 의존해서는 안 된다.
+The library works without the CLI argument parser.
 
-## 14.3. 파일 구조
+## 14.3. File structure
 
-특정 디렉터리 구조나 모듈 파일 개수를 강제하지 않는다.
+The implementation chooses the directory layout and number of module files.
 
-논리적 책임 경계만 유지하면 된다.
+Keep the responsibilities of each module clear.
 
-불필요한 추상화, 과도한 트레이트 분리, 작은 기능의 무의미한 모듈화는 피한다.
+Add abstractions, traits, and modules where they make those responsibilities clearer.
 
 ---
 
-# 15. 오류 처리와 입력 검증
+# 15. Errors and validation
 
-## 15.1. 실패 원칙
+## 15.1. Failure behavior
 
-**입력 전체의 컴파일과 검증이 성공하기 전에는 비디오 생성을 시작하지 않는다.**
+**Compile and validate the entire input before starting video generation.**
 
-어떤 Scene 하나라도 유효하지 않으면 전체 렌더링을 거부한다.
+Reject the entire render if any Scene is invalid.
 
-일부 Scene만 렌더링하는 자동 복구를 제공하지 않는다.
+An invalid Score produces no partial render.
 
-오류를 경고로 낮추거나 임의 보정하지 않는다.
+Return errors for invalid input as written.
 
-## 15.2. 필수 검증 항목
+## 15.2. Required validation
 
-다음 상황은 오류여야 한다.
+Reject all of the following.
 
-- JSON 또는 YAML 파싱 실패
-- `measures` 누락 또는 빈 배열
-- Scene의 `rhythm` 누락 또는 빈 문자열
-- 잘못된 DSL 토큰
-- 괄호 불일치
-- 빈 Group
-- 0 또는 음수 길이
-- Group 내부 세미콜론
-- 빈 Rhythm
-- 동일 Scene 내 Rhythm 총길이 불일치
-- 첫 Scene의 BPM 누락
-- 첫 Scene의 Unit 누락
-- 유효하지 않은 BPM
-- 유효하지 않은 Unit
-- 0 또는 음수 Repeat
-- 정수 오버플로
-- 계산 불가능하거나 유효하지 않은 시간 길이
-- 구현 가능한 자원 한도를 초과하는 입력
+- Invalid JSON or YAML
+- Missing or empty `measures`
+- A Scene with a missing or empty `rhythm` string
+- Invalid DSL tokens
+- Unmatched parentheses
+- An empty Group
+- A zero or negative length
+- A semicolon inside a Group
+- An empty Rhythm
+- Rhythms in the same Scene with different total lengths
+- Missing BPM in the first Scene
+- Missing Unit in the first Scene
+- Invalid BPM
+- Invalid Unit
+- Zero or negative Repeat
+- Integer overflow
+- An invalid or uncomputable duration
+- Input that exceeds resource limits
 
-## 15.3. 진단 메시지
+## 15.3. Diagnostics
 
-오류는 가능한 한 다음 정보를 포함해야 한다.
+Include the following details when available.
 
-- Scene 인덱스
-- Rhythm 인덱스
-- DSL 내 오류 위치
-- 실패 원인
-- 기대한 값과 실제 값
+- Scene index
+- Rhythm index
+- Position in the DSL
+- Cause of the error
+- Expected and actual values
 
-예:
+Examples
 
 ```text
 Scene 3: Rhythm length mismatch
@@ -1485,36 +1485,36 @@ Scene 3: Rhythm length mismatch
   Rhythm 2: 12 units
 ```
 
-문법 오류의 경우 원본 문자열 내 위치를 제공하는 것이 좋다.
+For syntax errors, report a position in the original string when possible.
 
-Rust 라이브러리는 이러한 오류를 구조화된 오류 타입으로 반환해야 한다.
+The Rust library returns structured error types.
 
-CLI는 이를 사람이 읽을 수 있는 형태로 출력한다.
+The CLI prints human-readable diagnostics.
 
-## 15.4. 자원 제한
+## 15.4. Resource limits
 
-매우 큰 정수, 매우 깊은 트리, 지나치게 많은 Scene, 매우 큰 Repeat 등에 의해 메모리나 계산량이 폭증할 수 있다.
+Large integers, deep trees, many Scenes, and high Repeat counts can exhaust memory or computation.
 
-다음 항목에 대한 오버플로 및 자원 제한을 검증한다.
+Check these values for overflow and resource limits.
 
-- Scene 길이
-- Node 개수
-- 트리 깊이
-- 직사각형 개수
-- 전체 영상 길이
-- 예상 프레임 수
+- Scene length
+- Node count
+- Tree depth
+- Rectangle count
+- Total video duration
+- Expected frame count
 
-구체적인 수치 제한은 구현자가 선택할 수 있다.
+The implementation chooses the limits.
 
-허용 한도를 초과한 경우 Panic이나 비정상적인 메모리 사용 대신 명확한 오류를 반환해야 한다.
+Return a clear error when input exceeds a limit.
 
 ---
 
-# 16. 테스트 요구사항
+# 16. Test requirements
 
-## 16.1. 기본 문법
+## 16.1. Basic grammar
 
-다음 입력은 유효해야 한다.
+These inputs must be valid.
 
 ```lisp
 1
@@ -1527,11 +1527,11 @@ CLI는 이를 사람이 읽을 수 있는 형태로 출력한다.
 ((1 1) 1)
 ```
 
-각 입력의 총길이, Group 구조, 중간 직사각형, Leaves 수가 예상과 일치해야 한다.
+Check each input's total length, Group structure, intermediate rectangles, and Leaf count.
 
-## 16.2. 깊이 불균형
+## 16.2. Uneven depth
 
-다음 입력을 검사한다.
+Test these inputs.
 
 ```lisp
 ((3 3) (2 (2 2)))
@@ -1539,14 +1539,14 @@ CLI는 이를 사람이 읽을 수 있는 형태로 출력한다.
 ((1 (1 1)) 1)
 ```
 
-요구 조건:
+Check these properties.
 
-- 모든 공통 Leaves가 최하단에 정렬된다.
-- 중간 직사각형의 연장 범위가 정확하다.
-- 연장된 직사각형에 새 Node ID가 생성되지 않는다.
-- 모든 중간 행이 전체 시간 구간을 덮는다.
+- All shared Leaves align on the bottom layer.
+- Intermediate rectangles extend through the correct layers.
+- Extended rectangles retain their Node IDs.
+- Each intermediate row covers the entire time interval.
 
-## 16.3. 다중 Rhythm
+## 16.3. Multiple Rhythms
 
 ```lisp
 (1 (1 1));((1 1) 1)
@@ -1556,16 +1556,16 @@ CLI는 이를 사람이 읽을 수 있는 형태로 출력한다.
 1;1
 ```
 
-요구 조건:
+Check these properties.
 
-- 공통 Root는 하나다.
-- 공통 Leaves는 한 벌만 존재한다.
-- Rhythm별 중간 직사각형은 독립적이다.
-- 중간 직사각형의 ID가 서로 충돌하지 않는다.
-- 동일한 중간 분할이 여러 Rhythm에 등장해도 병합되지 않는다.
-- Rhythm의 순서가 유지된다.
+- There is one shared Root.
+- There is one set of shared Leaves.
+- Each Rhythm has its own intermediate rectangles.
+- Intermediate rectangles have unique IDs.
+- Identical subdivisions in different Rhythms remain separate.
+- Rhythm order is preserved.
 
-## 16.4. 무효 DSL
+## 16.4. Invalid DSL
 
 ```lisp
 ()
@@ -1578,26 +1578,26 @@ CLI는 이를 사람이 읽을 수 있는 형태로 출력한다.
 (2;3)
 ```
 
-모두 컴파일 실패해야 한다.
+All these inputs must fail compilation.
 
-## 16.5. 시간 및 상속
+## 16.5. Timing and inheritance
 
-다음 항목을 검증한다.
+Verify the following behavior.
 
-- 첫 Scene의 필수 속성
-- BPM 상속
-- Unit 상속
-- Repeat 비상속
-- BPM 변경 시 Leaf 지속 시간
-- Unit 변경 시 Leaf 지속 시간
-- Scene 반복의 시작과 종료
-- Scene 경계의 정확한 활성 상태
-- 영상 전체의 누적 지속 시간
-- 반복 시 Scene ID 및 Node ID 재사용
+- Required properties in the first Scene
+- BPM inheritance
+- Unit inheritance
+- Repeat counts reset in the next Scene
+- Leaf duration when BPM changes
+- Leaf duration when Unit changes
+- Start and end of each repetition
+- Active state at exact Scene boundaries
+- Cumulative video duration
+- Scene and Node ID reuse across repetitions
 
 ## 16.6. Node ID
 
-모든 Scene에 대해:
+Each Scene must satisfy these ID rules.
 
 ```text
 Root ID = 0
@@ -1607,44 +1607,44 @@ Leaf IDs = 1..L
 Intermediate IDs >= L+1
 ```
 
-을 만족해야 한다.
+All IDs must be unique within the Scene.
 
-Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정하지 않는다.
+Tests may assume only the assignment rules above.
 
 ## 16.7. Property-based Testing
 
-임의의 유효한 트리를 생성하여 다음 성질을 검증한다.
+Generate valid trees and check these properties.
 
-1. 모든 내부 Group의 길이는 자식 길이의 합이다.
-2. 각 Rhythm의 모든 중간 행은 전체 길이 L을 정확히 덮는다.
-3. 같은 행에서 서로 다른 직사각형의 시간 구간은 겹치지 않는다.
-4. 각 Rhythm의 모든 Unit 위치는 모든 중간 행에서 정확히 하나의 직사각형에 포함된다.
-5. 연장된 직사각형은 동일한 ID를 유지한다.
-6. 공통 Root 및 Leaves의 개수와 ID가 정확하다.
-7. 동일한 총길이를 가진 다중 Rhythm은 공통 시간축을 사용한다.
-8. 모든 유효 시각에서 활성 Unit과 활성 직사각형들이 일관된다.
-9. 동일한 컴파일 결과와 동일한 시각에 대해 Resolver의 출력이 항상 같다.
-10. Repeat를 적용하더라도 하나의 Scene 내부 구조가 변하지 않는다.
+1. Each internal Group's length equals the sum of its children's lengths.
+2. Every intermediate row covers the full length L of its Rhythm.
+3. Rectangles in the same row have disjoint time intervals.
+4. At each Unit position, exactly one rectangle in each intermediate row of that Rhythm covers the Unit.
+5. Extended rectangles keep their IDs.
+6. The shared Root and Leaves have the expected counts and IDs.
+7. Rhythms with the same total length share a timeline.
+8. At every valid time, the active Unit and active rectangles agree.
+9. For the same compilation result and time, the Resolver always returns the same result.
+10. Repeating a Scene preserves its internal structure.
 
-가능하다면 레이아웃에 대한 스냅샷 테스트도 작성한다.
+Add layout snapshots where practical.
 
 ---
 
-# 17. 기준 예제
+# 17. Reference examples
 
-## 17.1. 단일 Rhythm
+## 17.1. One Rhythm
 
 ```lisp
 ((3 3 3 3) (2 3 3 3))
 ```
 
-총길이:
+Total length
 
 ```text
 23
 ```
 
-계층 구조:
+Layer structure
 
 ```text
 23
@@ -1660,7 +1660,7 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
    └─ 3
 ```
 
-이 구조의 최종 시각화는 다음과 같은 분할을 가진다.
+The final layout has these divisions.
 
 ```text
 23
@@ -1672,19 +1672,19 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
 1 x 23
 ```
 
-## 17.2. 서로 다른 깊이의 두 Rhythm
+## 17.2. Two Rhythms with different depths
 
 ```lisp
 ((2 3) (2 3));(2 2 2 2 2)
 ```
 
-총길이:
+Total length
 
 ```text
 10
 ```
 
-시각화:
+Visualization
 
 ```text
 10
@@ -1697,13 +1697,13 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
 1 x 10
 ```
 
-## 17.3. 중복되는 상위 계층
+## 17.3. Duplicate upper layers
 
 ```lisp
 ((2 3) (2 3));((3 2) (3 2))
 ```
 
-시각화:
+Visualization
 
 ```text
 10
@@ -1717,15 +1717,15 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
 1 x 10
 ```
 
-두 개의 `5 | 5` 계층은 서로 독립적인 직사각형 집합이다.
+The two `5 | 5` layers are independent sets of rectangles.
 
-## 17.4. Direct Unit과 공유 Leaf
+## 17.4. Direct Unit and shared Leaf
 
 ```lisp
 (1 (1 1));((1 1) 1)
 ```
 
-시각화:
+Visualization
 
 ```text
 3
@@ -1737,9 +1737,9 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
 1 | 1 | 1
 ```
 
-중간 계층의 `1`과 최하단 Leaves의 `1`은 서로 다른 Node ID를 가진다.
+The intermediate `1` and the `1` in the Leaf row have different Node IDs.
 
-## 17.5. 완전한 Score
+## 17.5. Complete Score
 
 ```json
 {
@@ -1763,7 +1763,7 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
 }
 ```
 
-계산 결과:
+Calculated values
 
 | Scene | Length | BPM | Unit | Repeat | Total Duration |
 |---|---:|---:|---|---:|---:|
@@ -1771,140 +1771,140 @@ Node ID의 할당 순서는 위 규칙 외에는 테스트 계약으로 고정�
 | 2 | 10 | 150 | 1/8 | 1 | 2.0 s |
 | 3 | 3 | 150 | 1/16 | 1 | 0.3 s |
 
-전체 지속 시간:
+Total duration
 
 ```text
 13.8 seconds
 ```
 
-실제 출력 프레임 수는 FPS 및 영상 길이의 프레임 단위 반올림 정책에 따라 정해진다.
+The FPS and frame rounding policy determine the exact output frame count.
 
-영상에는 오디오 트랙을 넣지 않는다.
-
----
-
-# 18. 범위 밖의 기능
-
-다음 기능은 현재 프로젝트의 목표가 아니다.
-
-- 오디오 파일 읽기
-- 오디오 분석
-- BPM 자동 추정
-- Time Signature 자동 추정
-- MIDI 분석
-- 음높이 또는 멜로디 시각화
-- 오디오 합성
-- 실시간 음악 재생
-- GUI 기반 편집기
-- 사용자의 Rhythm 구조 자동 최적화
-- 자동 폴리미터 최소공배수 확장
-- Scene 경계를 넘는 Group
-- Rhythm마다 별도의 Unit 또는 BPM 적용
-- Scene 내부에서의 BPM 또는 Unit 변경
-- 서로 다른 Rhythm의 독립적인 Repeat
-- 임의의 무리수 시간 비율의 정확한 표현
-- 직사각형 내부의 부분 진행률 표시
-
-이러한 기능은 필요하다면 SandVis의 상위 도구에서 구현할 수 있다.
-
-예를 들어 GUI 래퍼는 비디오 생성 후 오디오 파일을 별도로 합성할 수 있다.
-
-그러나 SandVis의 핵심 라이브러리와 CLI는 오디오 기능을 포함하지 않는다.
-
-명시적으로 범위 밖에 둔 기능을 지원하기 위해 현재의 단순한 모델을 과도하게 일반화하지 않는다.
+The video contains no audio track.
 
 ---
 
-# 19. 구현 우선순위
+# 18. Out of scope
 
-구현 순서는 다음을 권장한다.
+The following features are outside the current scope.
+
+- Reading audio files
+- Analyzing audio
+- Detecting BPM
+- Detecting time signatures
+- Analyzing MIDI
+- Visualizing pitch or melody
+Combining audio with the video
+- Playing music in real time
+- A graphical editor
+- Automatically optimizing the user's Rhythms
+- Automatically expanding polymeters to their least common multiple
+- Groups spanning Scene boundaries
+- Separate Unit or BPM settings per Rhythm
+- BPM or Unit changes within a Scene
+- Independent Repeat counts for different Rhythms
+- Exactly representing arbitrary irrational time ratios
+- Showing partial progress inside a rectangle
+
+Tools built on SandVis can provide these features as needed.
+
+A graphical wrapper could add an audio file to the completed video, for example.
+
+SandVis keeps the core library and CLI focused on silent output.
+
+Keep the model limited to the features in scope.
+
+---
+
+# 19. Implementation order
+
+Suggested implementation order
 
 ### Phase 1 — Score Compiler
 
-- JSON 또는 YAML 파싱
-- DSL 파싱
-- AST 구성
-- 의미 검증
-- 상태 상속
-- 직사각형 분해
-- 깊이 연장 처리
-- ID 부여
+- Parse JSON or YAML.
+- Parse the DSL.
+- Build the AST.
+- Validate semantics.
+- Resolve inheritance.
+- Decompose Rhythms into rectangles.
+- Handle vertical extension.
+- Assign IDs.
 
-이 단계에서는 실제 영상 생성 없이 논리적 Rect 데이터를 검사할 수 있어야 한다.
+At this stage, it should be possible to inspect logical rectangles without generating video.
 
 ### Phase 2 — Resolvers
 
 - Layout Resolver
 - Time Resolver
-- Scene 타임라인 계산
-- Repeat 지원
-- 활성 노드 계산
+- Calculate Scene timelines.
+- Support Repeat.
+- Resolve active Nodes.
 
-각 Resolver는 독립적으로 테스트할 수 있어야 한다.
+Each Resolver should be testable on its own.
 
 ### Phase 3 — Renderer
 
-- fframes 통합
-- 직사각형 렌더링
-- 활성 노드 하이라이트
-- 전체 Score 진행률
-- Scene 전환
-- 무음 비디오 출력
+- Integrate fframes.
+- Draw the rectangles.
+- Highlight active Nodes.
+- Show progress through the Score.
+- Handle Scene changes.
+- Write silent video.
 
-### Phase 4 — CLI 및 안정화
+### Phase 4. CLI and stabilization
 
-- CLI 입력/출력
-- 오류 메시지
-- 렌더링 옵션
-- 회귀 테스트
+- Handle CLI input and output.
+- Write diagnostics.
+- Expose render settings.
+- Add regression tests.
 - Property-based Testing
-- 문서화 및 사용 예제
+- Write documentation and examples.
 
-이는 권장 순서이지, 파일 배치나 커밋 단위를 강제하는 계약은 아니다.
-
----
-
-# 20. 완료 조건
-
-SandVis의 초기 구현은 다음 조건을 모두 만족할 때 완료된 것으로 본다.
-
-1. Rust 라이브러리로 사용 가능하다.
-2. 동일한 기능을 CLI에서 사용할 수 있다.
-3. JSON, YAML, Lisp-like DSL을 올바르게 파싱한다.
-4. Scene별 BPM 및 Unit 상속과 Repeat를 처리한다.
-5. 다중 Rhythm의 길이 일치를 검증한다.
-6. Root와 Leaves를 Scene별로 공유한다.
-7. Rhythm별 중간 직사각형을 독립적으로 생성한다.
-8. 직접 등장하는 Unit도 중간 직사각형과 공통 Leaf를 구분한다.
-9. 불균형 트리에서 세로 연장을 정확히 처리한다.
-10. Node ID 규칙을 만족한다.
-11. Layout Resolver와 Time Resolver가 서로 독립적으로 동작한다.
-12. 현재 시각에 해당하는 모든 노드를 정확히 강조한다.
-13. 전체 Score 진행률을 별도로 표시한다.
-14. 무음 비디오를 생성한다.
-15. 잘못된 입력에서는 렌더링 전에 실패한다.
-16. 명시한 엣지 케이스와 불변 조건 테스트를 통과한다.
+File layout and commit structure are left to the implementation.
 
 ---
 
-# 21. 구현 에이전트에게
+# 20. Completion criteria
 
-이 명세의 목적은 불필요하게 범용적인 음악 시각화 프레임워크를 만드는 것이 아니다.
+The initial implementation must meet all these criteria.
 
-**명시적인 계층적 시간 분할을 정확하고 예측 가능하게 영상으로 변환하는 작고 독립적인 Rust 도구**를 만드는 것이다.
+1. It works as a Rust library.
+2. The CLI offers the same core functionality.
+3. It parses JSON, YAML, and the Lisp-like DSL correctly.
+4. It resolves BPM and Unit inheritance and handles Repeat.
+5. It checks that all Rhythms in a Scene have equal length.
+6. Each Scene has a shared Root and shared Leaves.
+7. It generates each Rhythm's intermediate rectangles independently.
+8. It distinguishes a Direct Unit's intermediate rectangle from its shared Leaf.
+9. It extends rectangles correctly in uneven trees.
+10. It follows the Node ID rules.
+11. The Layout and Time Resolvers operate independently.
+12. It highlights all Nodes active at the current time.
+13. It shows overall Score progress in a separate indicator.
+14. It generates silent video.
+15. It rejects invalid input before rendering.
+16. It passes tests for the specified edge cases and invariants.
 
-다음 사항을 특히 우선시하라.
+---
 
-- 구조적 정확성
-- 사용자 입력의 의미 보존
-- 단순한 모듈 경계
-- 결정론적인 시간 계산
-- Rust 라이브러리와 CLI의 재사용성
-- 명확한 오류 처리
-- 불필요한 기능과 추상화의 배제
+# 21. Implementation priorities
 
-내부 자료구조, 파일 구조, ID의 세부 할당 순서, 렌더링 스타일 구현 등 명세에서 의도적으로 자유롭게 둔 사항은 합리적인 방법을 선택하라.
+The goal is a small tool with predictable output.
 
-단, 명세에 정의된 의미론적 불변 조건을 훼손해서는 안 된다.
+**Build an independent Rust tool that turns explicit layers of musical time into video accurately.**
+
+Prioritize these qualities.
+
+- Structural accuracy
+- Preservation of the user's meaning
+- Simple module boundaries
+- Deterministic timing
+- Reusable Rust library and CLI
+- Clear error handling
+- A small feature set and only the abstractions it needs
+
+Choose suitable data structures, file layout, ID assignment order, and rendering techniques where the specification leaves them open.
+
+Preserve the defined invariants.
 
 **Dumb on purpose.**
