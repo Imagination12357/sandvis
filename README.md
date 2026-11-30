@@ -2,147 +2,97 @@
 
 SandVis stacks layers of musical meter like a sandwich and renders them as a silent video.
 
-## Command line
+![SandVis preview showing two rhythmic subdivisions stacked between a shared top row and a row of eighth notes](docs/sandvis-preview.png)
 
-Build with the `render` feature to turn a JSON or YAML score into a silent MP4.
+## Quick start
 
-```sh
-cargo run --features render -- render input.json -o output.mp4
-```
-
-Use `-` in place of the input path to read from standard input. SandVis tries YAML when the stream fails JSON syntax parsing. Use `--overwrite` to replace an existing output after encoding succeeds. Use `--show-progress-bar` to add a progress bar below the sandwich. The command prints the final path to standard output and errors to standard error.
-
-The score's optional `title` appears above the sandwich throughout the video. Use `--no-title` to hide it and reclaim the space.
-
-Use `--no-tile-labels` to hide the numbers on sandwich tiles.
-
-Use `--show-tempo` to show the current scene's quarter-note tempo and `--show-unit` to show its tile unit. Both appear below the sandwich. With both enabled, the row reads `♩ = 120 | Unit = 1/8`.
-
-### Render a video excerpt
-
-```sh
-sandvis render score.yaml --start 12 --end 18 -o clip.mp4
-```
-
-Enter times in seconds. Omit `--start` to start at 0. The excerpt includes the frame visible at the start. An end time before the score's duration excludes frames starting at or after that time. Omit `--end` or set it to the score's duration in seconds to include the actual last frame, even if that frame starts at the rounded duration. The progress bar and scene state follow the original score timeline.
-
-### YAML scores
-
-Use a `.yaml` or `.yml` extension for a YAML file. YAML uses the same fields as JSON.
+[Build SandVis from source](#build-from-source), then save this score as `score.yaml`.
 
 ```yaml
-title: Example
+title: Five Eighth Notes
 measures:
   - rhythm: "(2 3);(3 2)"
-    bpm: 120.5
+    bpm: 120
     unit: 1/8
-  - rhythm: "3"
+    repeat: 4
+  - rhythm: "5"
 ```
 
-Keep `bpm` unquoted to enter a decimal number. Quote a `rhythm` such as `"3"` so YAML reads it as a string.
-
-### PNG preview
+The first scene divides the same five eighth notes two ways. The semicolon separates the two rhythms. The second scene inherits the tempo and note length. Quote a rhythm such as `"5"` so YAML reads it as a string, and leave `bpm` unquoted.
 
 ```sh
-sandvis preview score.json --at 12.5 -o preview.png --config render.json
+sandvis render score.yaml -o score.mp4
 ```
 
-The preview saves the video frame visible at `--at` seconds. Omit `--at` for the first frame. The time must be finite and lie within the score, before its end. The command uses the same render settings and CLI overrides as `render`, reads from standard input with `-`, and replaces an existing PNG only with `--overwrite`. Build with the same `render` feature.
+Open `score.mp4` to see the highlight move through the score. Use `.yaml` or `.yml` for YAML input, or supply the same fields in a JSON file. Use `-` as the input path to read from standard input. SandVis tries YAML when the stream fails JSON syntax parsing.
 
-### Render settings
+## Usage
 
-Use `--resolution` (`1280x720`, `1920x1080`, `2560x1440`, or `3840x2160`) and `--fps` (`24`, `25`, `30`, `50`, or `60`) to change the output preset. The default is `1920x1080` at `30` fps. The `--config` file can be JSON or YAML. Explicit CLI options override the file, and omitted fields use the defaults.
+### Preview a frame
 
 ```sh
-sandvis render input.json -o output.mp4 --config render.json --fps 60
+sandvis preview score.yaml --at 0.75 -o preview.png
 ```
 
-```json
-{
-  "resolution": "1280x720",
-  "fps": 30,
-  "background": "#101722",
-  "islands": {
-    "title": {
-      "show": true,
-      "text_color": "#f5f6f7",
-      "font_size": 32
-    },
-    "tempo_unit": {
-      "show_tempo": false,
-      "show_unit": false,
-      "text_color": "#f5f6f7",
-      "font_size": 22
-    },
-    "progress_bar": {
-      "show": false,
-      "fill_color": "#f2c763",
-      "track_color": "#34445a"
-    },
-    "sandwich": {
-      "show_tile_labels": true,
-      "active_fill_color": "#f2c763",
-      "inactive_fill_color": "#34445a",
-      "active_text_color": "#101722",
-      "inactive_text_color": "#f5f6f7",
-      "max_label_font_size": 24,
-      "max_border_width": 2,
-      "border_color": "#101722"
-    }
-  }
-}
+Use seconds for `--at`. Omit it to save the first frame. The timestamp must be finite and fall within the score, before its end. The screenshot above uses the same score at 0.75 seconds with `--resolution 1280x720 --show-tempo --show-unit --show-progress-bar`.
+
+### Render an excerpt
+
+```sh
+sandvis render score.yaml --start 1 --end 3 -o clip.mp4
 ```
 
-Colors use `#RRGGBB`. The background setting colors the canvas behind the islands. Set `islands.progress_bar.show` to `true` to display the progress bar or `islands.title.show` to `false` to hide the title. The CLI flags `--show-progress-bar` and `--no-title` override those settings.
+The clip starts with the frame visible at `--start` and stops before frames that start at or after `--end`. Omit either value to use the corresponding score boundary. An end equal to the reported score duration includes the last frame. The progress bar still measures playback against the full score.
 
-Quote colors in YAML so that `#` stays part of the value.
+Both commands print the output path to standard output and errors to standard error. Use `--overwrite` to replace an existing file after rendering succeeds.
+
+### Change the render settings
+
+Save this as `render.yaml`.
 
 ```yaml
 resolution: 1280x720
-background: "#101722"
-canvas:
-  padding: 64
-  padding_bottom: 48
+fps: 30
 islands:
-  sandwich:
-    padding_top: 8
   progress_bar:
     show: true
-    height: 10
 ```
 
-The canvas and each island accept `padding`, `padding_top`, `padding_right`, `padding_bottom`, and `padding_left` in pixels. Each side uses its own setting first, then `padding`, then its default. Use `0` to remove padding. The canvas defaults to 64 pixels on each side. The title defaults to 16 pixels of bottom padding, Tempo–Unit to 16 pixels of top padding, and the progress bar to 28 pixels of top padding. All other island sides default to zero.
+```sh
+sandvis render score.yaml --config render.yaml --fps 60 -o styled.mp4
+```
 
-Adjacent islands add their facing padding values. Hidden islands take up no space. The title, Tempo–Unit, and progress bar accept a content `height` in pixels before padding. Their defaults are 40, 32, and 12 pixels respectively. The sandwich uses the remaining space. Very short content heights can clip text.
+Both commands accept JSON or YAML settings. Explicit CLI flags take precedence, so this example renders at 60 fps. See the [render settings reference](docs/render-settings.md) for the supported presets, defaults, and style options.
 
-Set `islands.tempo_unit.show_tempo` and `islands.tempo_unit.show_unit` independently. Both default to `false`. The CLI flags `--show-tempo` and `--show-unit` enable their corresponding fields even if the config file sets them to `false`.
+## Build from source
 
-Tile labels are shown by default wherever they fit. Set `islands.sandwich.show_tile_labels` to `false` to hide them. The `--no-tile-labels` flag overrides the config file.
+Rendering needs the [fframes native build dependencies](https://github.com/dmtrKovalenko/fframes#requirements) and an H.264 encoder. On Windows, point `FFMPEG_DIR` at a shared FFmpeg 9 SDK, point `LIBCLANG_PATH` at the directory containing `libclang.dll`, and add the SDK's `bin` directory to `PATH`.
 
-The title and Tempo–Unit use `font_size` and `text_color`. Tempo–Unit scales the note and text together to fit the available width and draws both in the same color. The sandwich uses `max_label_font_size` as the largest tile label size and hides labels when the fitted size falls below 10 pixels. Use `border_color` and `max_border_width` to style tile borders. The border width is limited to one quarter of the tile's shorter side, and `0` hides borders. Specify sizes in whole pixels and use positive values for font sizes.
+From a local checkout, install the CLI with Cargo.
 
-Set the optional top-level `font_family` to the name of a font family installed where SandVis runs. It applies to the title, tile labels, and Tempo–Unit text in both PNG and MP4 output. An empty or unavailable name produces an error before SandVis writes the output. Omit the setting to use the default fonts.
+```sh
+cargo install --path . --locked --features render
+```
 
-## Render from Rust
+## Use from Rust
 
-Enable the `render` Cargo feature to render a score. Use `compile_score` for JSON and `compile_score_yaml` for YAML. Pass `RenderOptions::default()` or custom options to either output function. Set `overwrite` to `true` to replace an existing file. The maximum score duration for rendering is one hour.
-
-Set `RenderOptions.video_range` to a `VideoTimeRange` to render a video excerpt.
+Set `default-features = false` to use the compiler and resolvers without pulling in the CLI. Add the `render` feature for MP4 and PNG output. The same native dependencies apply.
 
 ```rust
 use std::path::Path;
-use sandvis::{RenderOptions, compile_score, render_preview, render_video};
+use sandvis::{RenderOptions, compile_score_yaml, render_video};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let input = r#"{"measures":[{"rhythm":"(2 3);(3 2)","bpm":120,"unit":"1/8"}]}"#;
-    let score = compile_score(input)?;
-    let options = RenderOptions::default();
-    render_video(&score, Path::new("score.mp4"), options.clone())?;
-    render_preview(&score, Path::new("preview.png"), 0.0, options)?;
+    let score = compile_score_yaml(include_str!("score.yaml"))?;
+    render_video(&score, Path::new("score.mp4"), RenderOptions::default())?;
     Ok(())
 }
 ```
 
-Rendering needs the [fframes native build dependencies](https://github.com/dmtrKovalenko/fframes#requirements) and an H.264 encoder. On Windows, point `FFMPEG_DIR` at a shared FFmpeg 9 SDK, point `LIBCLANG_PATH` at the directory containing `libclang.dll`, and add the SDK's `bin` directory to `PATH`. When using only the compiler and resolvers in a Rust dependency, set `default-features = false` to omit the CLI.
+Place `score.yaml` alongside the Rust source for this example. Use `compile_score` for JSON and `render_preview` for PNG output. Set `RenderOptions.video_range` to a `VideoTimeRange` to render an excerpt, or set `overwrite` to replace an existing output.
 
-See the [implementation specification](SPEC.md) for the full score grammar and rendering model.
+## Reference
+
+- [Implementation specification](SPEC.md) covers the score format, rhythm grammar, and rendering model.
+- [Render settings](docs/render-settings.md) lists config keys and defaults.
+- Run `sandvis render --help` or `sandvis preview --help` for CLI flags.
