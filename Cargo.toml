@@ -6,7 +6,7 @@ description = "SandVis stacks layers of musical meter like a sandwich and render
 license = "MIT OR Apache-2.0"
 
 [features]
-default = ["cli"]
+default = ["cli", "render"]
 cli = ["dep:clap"]
 render = ["dep:fframes", "dep:fframes-media", "dep:fframes-media-dir-macro", "dep:svgr", "dep:svgr-macro", "dep:tempfile"]
 

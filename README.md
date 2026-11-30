@@ -71,12 +71,12 @@ Rendering needs the [fframes native build dependencies](https://github.com/dmtrK
 From a local checkout, install the CLI with Cargo.
 
 ```sh
-cargo install --path . --locked --features render
+cargo install --path . --locked
 ```
 
 ## Use from Rust
 
-Set `default-features = false` to use the compiler and resolvers without pulling in the CLI. Add the `render` feature for MP4 and PNG output. The same native dependencies apply.
+The default features enable the CLI and renderer. Set `default-features = false` to use the compiler and resolvers without the CLI or FFmpeg. For MP4 and PNG output without the CLI, set `default-features = false` and `features = ["render"]`. The same native dependencies apply when rendering is enabled.
 
 ```rust
 use std::path::Path;
