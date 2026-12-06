@@ -1,0 +1,171 @@
+name: Release build
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_preview:
+        description: Upload preview PNGs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: '1.99.1'
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Windows FFmpeg SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/setup-windows-ffmpeg.ps1 -Build
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev nasm pkg-config fonts-liberation
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install nasm pkgconf
+
+      - name: Build and test
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --target $env:TARGET
+          $cargoArgs = @('--locked', '--target', $env:TARGET)
+          if ($IsLinux -or $IsMacOS) {
+            $cargoArgs += '--features', 'fframes/build-portable'
+          }
+          cargo "+$env:RUST_TOOLCHAIN" build --release @cargoArgs
+          cargo "+$env:RUST_TOOLCHAIN" test --lib @cargoArgs
+
+      - name: Package executable and licenses
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (cargo "+$env:RUST_TOOLCHAIN" metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $name = "sandvis-$env:TARGET-v$version"
+          $binary = if ($IsWindows) { 'sandvis.exe' } else { 'sandvis' }
+          New-Item -ItemType Directory -Path "dist/$name" | Out-Null
+          Copy-Item -LiteralPath "target/$env:TARGET/release/$binary", LICENSE-MIT, LICENSE-APACHE -Destination "dist/$name"
+          Push-Location dist
+          try {
+            if ($IsWindows) {
+              $archive = "$name.zip"
+              Compress-Archive -LiteralPath $name -DestinationPath $archive
+            } else {
+              $archive = "$name.tar.gz"
+              tar -czf $archive $name
+            }
+            $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -LiteralPath "$archive.sha256" -Value "$hash  $archive" -Encoding ascii
+          } finally {
+            Pop-Location
+          }
+
+      - name: Upload archive and checksum
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  verify:
+    name: Verify (${{ matrix.target }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-${{ matrix.target }}
+          path: dist
+
+      - name: Set up Windows FFmpeg runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/setup-windows-ffmpeg.ps1
+
+      - name: Install Linux fonts
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-liberation
+
+      - name: Render with the archived executable
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: ./.github/scripts/release-smoke.ps1 -Target $env:TARGET
+
+      - name: Install Linux output inspection tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ffmpeg
+
+      - name: Install macOS output inspection tools
+        if: runner.os == 'macOS'
+        run: |
+          if ! command -v ffprobe >/dev/null; then
+            brew install ffmpeg
+          fi
+
+      - name: Inspect MP4 and PNG output
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: ./.github/scripts/release-smoke.ps1 -Target $env:TARGET -Inspect
+
+      - name: Upload preview PNG
+        if: ${{ inputs.upload_preview }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: preview-${{ matrix.target }}
+          path: smoke/preview.png
+          if-no-files-found: error
+          retention-days: 7
