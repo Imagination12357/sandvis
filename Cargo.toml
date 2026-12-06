@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/Imagination12357/sandvis"
 keywords = ["rhythm", "musical-meter", "polymeter", "visualization", "video"]
 categories = ["multimedia::video", "command-line-utilities"]
+exclude = ["/.audit/"]
 
 [features]
 default = ["cli", "render"]
