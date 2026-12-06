@@ -26,6 +26,8 @@ sandvis render score.yaml -o score.mp4
 
 Open `score.mp4` to see the highlight move through the score. Use `.yaml` or `.yml` for YAML input, or supply the same fields in a JSON file. Use `-` as the input path to read from standard input. SandVis tries YAML when the stream fails JSON syntax parsing.
 
+SandVis writes H.264 MP4 when its FFmpeg build provides `libx264` and can fall back to MPEG-4 Part 2.
+
 ## Usage
 
 ### Preview a frame
@@ -66,7 +68,7 @@ Both commands accept JSON or YAML settings. Explicit CLI flags take precedence, 
 
 ## Build from source
 
-Rendering needs the [fframes native build dependencies](https://github.com/dmtrKovalenko/fframes#requirements) and an H.264 encoder. On Windows, point `FFMPEG_DIR` at a shared FFmpeg 9 SDK, point `LIBCLANG_PATH` at the directory containing `libclang.dll`, and add the SDK's `bin` directory to `PATH`.
+Rendering needs the [fframes native build dependencies](https://github.com/dmtrKovalenko/fframes#requirements). On Windows, point `FFMPEG_DIR` at a shared FFmpeg 9 SDK, point `LIBCLANG_PATH` at the directory containing `libclang.dll`, and add the SDK's `bin` directory to `PATH`.
 
 From a local checkout, install the CLI with Cargo.
 

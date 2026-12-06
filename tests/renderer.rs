@@ -190,7 +190,7 @@ fn renderer_checks_the_output_format_and_frame_limit() {
 }
 
 #[test]
-#[ignore = "requires ffmpeg, ffprobe and an FFmpeg build with an H.264 encoder"]
+#[ignore = "requires ffmpeg and ffprobe"]
 fn exports_the_expected_frames_without_an_audio_stream() {
     let directory =
         std::env::temp_dir().join(format!("sandvis-render-test-{}", std::process::id()));
@@ -221,7 +221,11 @@ fn exports_the_expected_frames_without_an_audio_stream() {
         assert_eq!(streams.len(), 1);
         let video = &streams[0];
         assert_eq!(video["codec_type"], "video");
-        assert_eq!(video["codec_name"], "h264");
+        assert!(
+            matches!(video["codec_name"].as_str(), Some("h264" | "mpeg4")),
+            "unexpected MP4 codec: {}",
+            video["codec_name"]
+        );
         assert_eq!(video["width"], 1920);
         assert_eq!(video["height"], 1080);
         assert_eq!(video["avg_frame_rate"], "30/1");
