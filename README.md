@@ -6,7 +6,7 @@ SandVis stacks layers of musical meter like a sandwich and renders them as a sil
 
 ## Quick start
 
-[Build SandVis from source](#build-from-source), then save this score as `score.yaml`.
+[Install SandVis](#install), then save this score as `score.yaml`.
 
 ```yaml
 title: Seven Eighth Notes
@@ -66,11 +66,29 @@ sandvis render score.yaml --config render.yaml --fps 60 -o styled.mp4
 
 Both commands accept JSON or YAML settings. Explicit CLI flags take precedence, so this example renders at 60 fps. See the [render settings reference](docs/render-settings.md) for the supported presets, defaults, and style options.
 
-## Build from source
+## Install
+
+With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall#installation), install a prebuilt binary.
+
+```sh
+cargo binstall sandvis
+```
+
+You can also download an archive and its SHA-256 checksum from [GitHub Releases](https://github.com/Imagination12357/sandvis/releases). Binaries are available for Windows x64 (MSVC), Linux x64 (glibc), and macOS on Apple Silicon and Intel.
+
+On Windows, install the [FFmpeg 9.0 x64 shared build](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-26-12-56) separately. Download the `win64-gpl-shared-9.0.zip` variant and add its `bin` directory to `PATH` so SandVis can load the DLLs. The Linux and macOS binaries link FFmpeg statically.
+
+### Build from source
 
 Rendering needs the [fframes native build dependencies](https://github.com/dmtrKovalenko/fframes#requirements). On Windows, point `FFMPEG_DIR` at a shared FFmpeg 9 SDK, point `LIBCLANG_PATH` at the directory containing `libclang.dll`, and add the SDK's `bin` directory to `PATH`.
 
-From a local checkout, install the CLI with Cargo.
+Install from crates.io with Cargo.
+
+```sh
+cargo install sandvis --locked
+```
+
+To build from a local checkout, run this from the repository root.
 
 ```sh
 cargo install --path . --locked
