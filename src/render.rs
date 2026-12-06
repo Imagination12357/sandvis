@@ -40,7 +40,7 @@ const PROGRESS_HEIGHT: u32 = 12;
 const PROGRESS_TOP_PADDING: u32 = 28;
 const TEMPO_UNIT_HEIGHT: u32 = 32;
 const TEMPO_UNIT_TOP_PADDING: u32 = 16;
-const DEFAULT_DECORATION_FONT: &str = "Arial, sans-serif";
+const DEFAULT_FONT_FAMILIES: &str = "Arial, Liberation Sans, DejaVu Sans, sans-serif";
 const TEMPO_UNIT_FONT_SIZE: u32 = 22;
 const TITLE_CACHE_KEY: u64 = u64::MAX;
 // Keep enough text outlines per worker to reuse label positions and highlight colors.
@@ -755,6 +755,7 @@ struct ScoreVideo<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> {
     frames: usize,
     background: RgbColor,
     islands: IslandOptions,
+    svg_font_families: &'static str,
 }
 
 impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, WIDTH, HEIGHT, FPS> {
@@ -813,10 +814,10 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             return Err(RenderError::FontFamilyNotFound(family.to_owned()));
         }
         // An empty SVG family lets usvgr use the exact configured name from its options.
-        let decoration_font = if family.is_some() {
+        let svg_font_families = if family.is_some() {
             ""
         } else {
-            DEFAULT_DECORATION_FONT
+            DEFAULT_FONT_FAMILIES
         };
         let mut layouts = HashMap::with_capacity(score.scenes().len());
         for scene in score.scenes() {
@@ -841,7 +842,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
         let title = title
             .zip(island_layout.title)
             .map_or_else(Svgr::empty, |(title, rect)| {
-                draw_title(title, rect, options.islands.title, decoration_font)
+                draw_title(title, rect, options.islands.title, svg_font_families)
             });
         let tempo_units = island_layout
             .tempo_unit
@@ -865,7 +866,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                                 rect,
                                 options.islands.tempo_unit,
                                 fonts,
-                                decoration_font,
+                                svg_font_families,
                                 &svg_options,
                                 &mut cache,
                             ),
@@ -884,6 +885,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
             frames,
             background: options.background,
             islands: options.islands,
+            svg_font_families,
         })
     }
 
@@ -906,6 +908,7 @@ impl<'a, const WIDTH: u32, const HEIGHT: u32, const FPS: usize> ScoreVideo<'a, W
                 &active.active_node_ids,
                 cache_key,
                 self.islands.sandwich,
+                self.svg_font_families,
             );
             if let Some(line) = self.tempo_units.get(&active.scene_id) {
                 tempo_unit = line.clone();
@@ -930,7 +933,7 @@ fn draw_title(
     title: &str,
     rect: Viewport,
     options: TitleOptions,
-    decoration_font: &'static str,
+    svg_font_families: &'static str,
 ) -> Svgr<'static> {
     let label = Svgr::from(title.split_whitespace().collect::<Vec<_>>().join(" "));
     let center = rect.width / 2;
@@ -938,7 +941,7 @@ fn draw_title(
     let mut title = svgr!(
         <g>
             <svg x={rect.x} y={rect.y} width={rect.width} height={rect.height} overflow="hidden">
-                <text x={center} y={baseline} font-size={options.font_size} font-family={decoration_font}
+                <text x={center} y={baseline} font-size={options.font_size} font-family={svg_font_families}
                     text-anchor="middle" fill={options.text_color.svg()}>{label}</text>
             </svg>
         </g>
@@ -952,7 +955,7 @@ fn draw_tempo_unit(
     rect: Viewport,
     options: TempoUnitOptions,
     fonts: &usvgr::fontdb::Database,
-    decoration_font: &'static str,
+    svg_font_families: &'static str,
     svg_options: &usvgr::Options<'_>,
     cache: &mut usvgr::Cache,
 ) -> Svgr<'static> {
@@ -979,7 +982,7 @@ fn draw_tempo_unit(
     let line = svgr!(
         <g>
             {note}
-            <text x={text_x} y="24" font-family={decoration_font}
+            <text x={text_x} y="24" font-family={svg_font_families}
                 font-size={TEMPO_UNIT_FONT_SIZE} fill={color}>{label}</text>
         </g>
     );
@@ -1011,6 +1014,7 @@ fn draw_sandwich(
     active_node_ids: &[NodeId],
     cache_key: Option<u64>,
     options: SandwichOptions,
+    svg_font_families: &'static str,
 ) -> Svgr<'static> {
     let tiles: Svgr<'static> = layout
         .rects
@@ -1036,7 +1040,7 @@ fn draw_sandwich(
                     let baseline = (rect.top + rect.bottom) / 2.0 + font_size * 0.35;
                     let label = Svgr::from(label);
                     text = svgr!(
-                        <text x={x} y={baseline} font-size={font_size}
+                        <text x={x} y={baseline} font-size={font_size} font-family={svg_font_families}
                             text-anchor="middle" fill={text_color.svg()}>{label}</text>
                     );
                 }
@@ -1493,6 +1497,43 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(!changed.is_empty());
         assert!(changed.iter().all(|pixel| *pixel == tile_fill));
+    }
+
+    #[test]
+    fn tile_labels_render_with_a_sans_serif_fallback() {
+        let score =
+            crate::compile_score(r#"{"measures":[{"rhythm":"1","bpm":150,"unit":"1/16"}]}"#)
+                .unwrap();
+        let mut fonts = fontdb::Database::new();
+        fonts.load_system_fonts();
+        let arial: Vec<_> = fonts
+            .faces()
+            .filter(|face| face.families.iter().any(|(name, _)| name == "Arial"))
+            .map(|face| face.id)
+            .collect();
+        for face in arial {
+            fonts.remove_face(face);
+        }
+        let fallback = ["Liberation Sans", "DejaVu Sans", "Verdana", "Helvetica"]
+            .into_iter()
+            .find(|name| {
+                fonts
+                    .query(&fontdb::Query {
+                        families: &[fontdb::Family::Name(name)],
+                        ..fontdb::Query::default()
+                    })
+                    .is_some()
+            })
+            .expect("the test needs an installed sans-serif font besides Arial");
+        fonts.set_sans_serif_family(fallback);
+
+        let mut options = RenderOptions::default();
+        let visible = TestVideo::prepare(&score, &options).unwrap();
+        options.islands.sandwich.show_tile_labels = false;
+        let hidden = TestVideo::prepare(&score, &options).unwrap();
+        let visible = draw(&visible, 0, &mut SvgrCache::new(20), &fonts);
+        let hidden = draw(&hidden, 0, &mut SvgrCache::new(20), &fonts);
+        assert!(visible.data() != hidden.data());
     }
 
     #[test]
